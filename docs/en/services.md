@@ -6,12 +6,12 @@ All services use `std_srvs/srv/Trigger`. Launch names the left node `left_arm_no
 
 | Suffix | Behavior |
 | --- | --- |
-| `enable` | Disable, enable, apply A7 Lite KP, and home at slow speed |
+| `enable` | Enable and apply A7 Lite KP; call `home` separately |
 | `disable` | Cancel the active task, disable, and pause target admission |
 | `home` | Perform cancellable slow-speed homing while enabled |
 | `emergency_stop` | Cancel the active task, invoke SDK software stop, and pause target admission |
+| `resume` | Validate feedback/state and reopen targets while enabled, without homing |
 | `reset_error` | Reset motor errors without automatically resuming control |
-| `calibrate_zero` | Store the current pose as zero while disabled |
 
 `home` moves to the calibrated zero pose; `calibrate_zero` stores the current pose as zero. They are not interchangeable.
 
@@ -33,7 +33,7 @@ Lifecycle work runs in a worker while the service coroutine waits for its result
 
 `disable` and `emergency_stop` can cancel the active task. The cancelled request fails. A stop response also waits for SDK calls and the original worker to exit; software stop is not an instantaneous hardware emergency stop.
 
-Startup or enable failure triggers an attempt to disable and close the SDK. Restart the node after the connection closes. Partial speed-configuration failure during homing preserves the SDK error and requires all joints to recover slow speed before further targets. For other homing failures, inspect logs, feedback, and device state before retrying.
+With a latched feedback fault, an enabled arm must recover feedback and call `resume`. If it was explicitly disabled, recover feedback and call `enable` first; motion remains locked until `resume`.
 
 <a id="stop-and-resume"></a>
 
@@ -41,10 +41,15 @@ Startup or enable failure triggers an attempt to disable and close the SDK. Rest
 
 ```bash
 ros2 service call /left_arm_node/emergency_stop std_srvs/srv/Trigger '{}'
+ros2 service call /left_arm_node/resume std_srvs/srv/Trigger '{}'
 ros2 service call /left_arm_node/disable std_srvs/srv/Trigger '{}'
 ```
 
-Stopping clears pending targets. Late speed receipts do not restore motion state. Streaming resumes after a successful explicit `enable`, or a successful `home` while still enabled. `reset_error` alone does not resume it.
+Stopping gates new targets and cancels unstarted SDK/CAN motion batches while retaining reads and required hold heartbeats. Claimed batches cannot be retracted and drain before hold frames. Successful return does not confirm physical stillness. Late speed receipts cannot replay targets.
+
+If the hold could not be dispatched, wait for fresh position feedback and retry `~/emergency_stop`.
+
+While enabled, `~/resume` validates complete fresh feedback and SDK device state, then releases the stop latch. It sends no drive commands. Targets sent during the stop are discarded; `reset_error`, `enable`, and `home` do not release the latch.
 
 After `disable`, call `enable`, since `home` requires the arm to be enabled. The A7 Lite SDK also latches its stop state rather than recovering automatically after two seconds.
 

@@ -1,6 +1,5 @@
 """Configuration and named commands without hardware."""
 
-import copy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -26,10 +25,10 @@ def ros(monkeypatch):
     rclpy = pytest.importorskip("rclpy")
     from linker_arm_ros2 import arm_node
 
+    monkeypatch.setattr(arm_node.ArmNode, "_watch_snapshots", lambda self: None)
+
     monkeypatch.setattr(arm_node.time, "sleep", lambda duration: None)
-    rclpy.init(
-        args=["--ros-args", "-p", "auto_enable:=false", "-p", "filter_window:=1"]
-    )
+    rclpy.init(args=["--ros-args", "-p", "filter_window:=1"])
     try:
         yield arm_node
     finally:
@@ -41,14 +40,15 @@ def ros(monkeypatch):
     "parameter,value",
     [
         ("side", "front"),
-        ("arm_type", "h75"),
+        ("arm_type", "unknown"),
+        ("joint_state_hz", 501.0),
         ("world_frame", "world"),
         ("can_interface", ""),
         ("filter_window", 0),
         ("filter_window", True),
-        ("publish_rate", 0.0),
-        ("publish_rate", float("nan")),
-        ("publish_rate", 1e-300),
+        ("joint_state_hz", 0.0),
+        ("joint_state_hz", float("nan")),
+        ("joint_state_hz", 1e-300),
         ("cmd_timeout", 0.0),
         ("cmd_timeout", float("inf")),
         ("startup_delay", -0.1),
@@ -104,7 +104,7 @@ def test_zero_normal_speed_and_zero_startup_delay_remain_valid(ros, monkeypatch)
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_named_targets_reorder_into_the_configured_can_order(
+def test_names_do_not_change_the_legacy_fixed_position_order(
     ros, monkeypatch, side, wait_for_tasks
 ):
     from sensor_msgs.msg import JointState
@@ -128,7 +128,7 @@ def test_named_targets_reorder_into_the_configured_can_order(
         msg.position = list(reversed(expected))
         node._cmd_callback(msg)
         wait_for_tasks(node)
-        sdk.set_angles.assert_called_once_with(expected)
+        sdk.set_angles.assert_called_once_with(list(msg.position))
     finally:
         node.destroy_node()
 
@@ -150,20 +150,9 @@ def test_names_validation_preserves_fixed_order_compatibility_and_admission(
         msg = JointState()
         msg.name = names
         msg.position = [0.01 * index for index in range(7)]
-        before = copy.deepcopy(
-            (node._filter_buffers, node._filter_sums, node.last_cmd_time)
-        )
         node._cmd_callback(msg)
         wait_for_tasks(node)
-        if names:
-            assert not sdk.mock_calls
-            assert (
-                node._filter_buffers,
-                node._filter_sums,
-                node.last_cmd_time,
-            ) == before
-        else:
-            sdk.set_angles.assert_called_once_with(list(msg.position))
+        sdk.set_angles.assert_called_once_with(list(msg.position))
     finally:
         node.destroy_node()
 
@@ -174,6 +163,7 @@ def test_named_position_length_mismatch_is_rejected_without_io(ros, monkeypatch)
     sdk = Mock()
     monkeypatch.setattr(ros, "create_arm", lambda **kwargs: sdk)
     node = ros.ArmNode()
+    sdk.reset_mock()  # Exclude the startup polling plan from command side effects.
     try:
         node.enabled = True
         msg = JointState()

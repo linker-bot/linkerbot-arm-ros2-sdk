@@ -38,27 +38,10 @@ SDK 构造机械臂时需要 Pinocchio，即使只做关节控制也不能省略
 
 <a id="paired-sdk"></a>
 
-## 4. 安装最新 SDK
-
-ROS2 仓库的 [源码清单](https://github.com/linker-bot/linkerbot-arm-ros2-sdk/blob/main/requirements/source-versions.txt) 从 SDK 和 Transport 的最新 `main` 分支安装源码。
+等 PyPI 上可以安装两个版本后，按清单一起安装 Arm 1.0.1 和 Transport 1.0.2。
 
 ```bash
-python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" \
-  -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"
-python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
-python -m pip check
-```
-
-清单通过 GitHub HTTPS 获取源码依赖。`--force-reinstall` 使已安装的 SDK 和 Transport 也更新到最新 `main`，不依赖版本号变化。
-
-如需可编辑安装，可先克隆 GitHub 源码；以下依赖目录须尚不存在：
-
-```bash
-mkdir -p ~/linkerbot-deps
-git clone --branch main https://github.com/linker-bot/linkerbot-transport.git ~/linkerbot-deps/linkerbot-transport
-git clone --branch main https://github.com/linker-bot/linkerbot-arm-python-sdk.git ~/linkerbot-deps/linkerbot-arm-python
-python -m pip install -c "$ARM_CONSTRAINTS" -e "$HOME/linkerbot-deps/linkerbot-transport[can]"
-python -m pip install -c "$ARM_CONSTRAINTS" -e "$HOME/linkerbot-deps/linkerbot-arm-python"
+python -m pip install -c "$ARM_CONSTRAINTS" -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"
 python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
 python -m pip check
 ```
@@ -74,7 +57,7 @@ source install/setup.bash
 python "$(command -v ros2)" pkg prefix linker_arm_ros2
 ```
 
-生成节点首行应指向当前 venv。激活 venv 不会改变 `/usr/bin/colcon` 的解释器，所以使用当前 `python` 执行其入口。构建不会替你安装 SDK。
+生成节点首行应指向当前 venv。激活 venv 不会改变 `/usr/bin/colcon` 的解释器，所以使用当前 `python` 执行其入口。构建不会替你安装配套 SDK。
 
 ## 新终端使用
 

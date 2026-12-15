@@ -299,6 +299,9 @@ def calibrate_side(
         print(f"[{side}] 重新连接 SDK，读取标定后的零位状态")
         time.sleep(args.reconnect_wait)
         arm = create_arm(arm_type, side, can_interface)
+        from linkerbot_arm import PollingPlan
+
+        arm.start_polling(PollingPlan(joint_state_hz=300, temperature_hz=1))
         verify_zero_angles(
             side, list(arm.get_angles()), args.tolerance, "标定后当前位置"
         )

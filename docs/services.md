@@ -6,12 +6,12 @@
 
 | 服务后缀 | 行为 |
 | --- | --- |
-| `enable` | 先失能，再使能、应用 A7 Lite KP 并慢速回零 |
-| `disable` | 取消活动任务，失能并暂停目标接收 |
-| `home` | 已使能时执行可取消的慢速回零 |
+| `enable` | 只使能并应用 A7 Lite KP；回零由 `home` 服务执行 |
+| `disable` | 取消活动任务，失能并清空待发目标 |
+| `home` | 已使能且未锁存软件停止时执行可取消的慢速回零 |
 | `emergency_stop` | 取消活动任务，调用 SDK 软件停止并暂停目标接收 |
+| `resume` | 保持使能、不回零，检查新鲜反馈和设备状态后开放新目标 |
 | `reset_error` | 重置电机错误，不自动恢复控制 |
-| `calibrate_zero` | 失能后把当前位置写成零位 |
 
 `home` 是移动到已标定零位，`calibrate_zero` 是保存当前位置为零位，二者不能互换。
 
@@ -33,7 +33,7 @@ ros2 service call /left_arm_node/reset_error std_srvs/srv/Trigger '{}'
 
 `disable` / `emergency_stop` 可以取消当前任务。被取消请求返回失败；停止请求还需等待 SDK 调用及原 worker 退出，软件停止并非无延迟的硬件急停。
 
-启动或使能失败会尝试失能并关闭 SDK，连接关闭后应重启节点。回零速度配置部分失败时保留 SDK 错误；后续目标须先恢复全臂慢速。回零其他失败须检查日志、反馈及设备状态后再决定是否重试。
+通信故障锁存时，仍使能的机械臂需要先恢复反馈，再调用 `resume`。已显式失能的机械臂可在反馈恢复后调用 `enable`，运动仍须由 `resume` 解锁。其他启动或使能执行失败会尝试失能并关闭 SDK，连接关闭后应重启节点。回零速度配置部分失败时保留 SDK 错误；后续目标须先恢复全臂慢速。回零其他失败须检查日志、反馈及设备状态后再决定是否重试。
 
 <a id="stop-and-resume"></a>
 
@@ -41,10 +41,15 @@ ros2 service call /left_arm_node/reset_error std_srvs/srv/Trigger '{}'
 
 ```bash
 ros2 service call /left_arm_node/emergency_stop std_srvs/srv/Trigger '{}'
+ros2 service call /left_arm_node/resume std_srvs/srv/Trigger '{}'
 ros2 service call /left_arm_node/disable std_srvs/srv/Trigger '{}'
 ```
 
-停止会清除待发目标。迟到的速度配置回执不会恢复节点运动状态。停止后显式 `enable` 成功，或仍使能时 `home` 成功，才重新开放流式控制；单独 `reset_error` 不恢复。
+停止关闭目标订阅并清空待发命令，取消未开始发送的 SDK/CAN 运动批次，保留查询及必要的保持心跳。已进入发送的批次无法撤回，会等待它有界结束再发保持；成功返回不等于确认物理静止。停止不改速度、模式或使能状态。
+
+若保持目标发送失败，等待位置反馈恢复后先重试 `~/emergency_stop`。
+
+仍使能时调用 `~/resume`，检查完整新鲜反馈和 SDK 设备状态，只释放停止锁；不发位置、不改参数、不回零、不重新使能。停止期间的目标全部丢弃。失败仍锁存；`reset_error`、`enable` 和 `home` 不解锁。
 
 `disable` 后需调用 `enable`，因为 `home` 要求已使能。A7 Lite SDK 的停止也持续锁存，不会等待两秒自动恢复。
 

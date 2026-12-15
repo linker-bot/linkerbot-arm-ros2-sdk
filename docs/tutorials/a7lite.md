@@ -21,7 +21,6 @@
 
 ```yaml
 arm_type: "a7lite"
-auto_enable: false
 calibrate_zero: false
 left_arm: "can0"
 right_arm: "can1"
@@ -40,7 +39,7 @@ ros2 launch linker_arm_ros2 single_arm.launch.py
 
 ## 使能与关节控制
 
-使能服务会失能、使能并慢速回零。确认回零路径和机械臂周围空间后，在另一个已激活环境的终端执行，并等待 `success: true`：
+使能服务只使能，不回零。需要回零时，确认路径后另行调用 `~/home`。在另一个已激活环境的终端执行并等待 `success: true`：
 
 ```bash
 ros2 service call /left_arm_node/enable std_srvs/srv/Trigger '{}'
@@ -60,7 +59,7 @@ ros2 topic pub --rate 50 /right_arm_joint_control sensor_msgs/msg/JointState \
   '{name: ["51", "52", "53", "54", "55", "56", "57"], position: [0.05, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}'
 ```
 
-只执行对应臂的一条发布命令。节点只使用 `name`、`position`，不使用消息中的速度或力矩配置控制；具名重排、速度切换、滤波和拒绝条件见[话题与关节控制](../topics.md)。
+只执行对应臂的一条发布命令。节点只使用固定顺序的七个 `position`，不使用消息中的速度或力矩配置控制；固定关节顺序、速度切换、滤波和拒绝条件见[话题与关节控制](../topics.md)。
 
 <a id="state-feedback"></a>
 
@@ -71,7 +70,7 @@ ros2 topic echo /left_arm_joint_state --once
 ros2 topic hz /left_arm_joint_state
 ```
 
-右臂改为 `/right_arm_joint_state`。消息包含七关节位置、速度和力矩；不完整或过期时暂停发布，重复缓存可能重复时间戳。发布频率不是设备采样频率；反馈的完整性和接收年龄决定是否发布。 `header.stamp` 与超时恢复规则见[反馈有效性](../feedback.md)。
+右臂改为 `/right_arm_joint_state`。消息包含七关节位置、速度和力矩；不完整或过期时暂停发布，不重发缓存。发布频率不是设备采样频率；反馈的完整性和接收年龄决定是否发布。 `header.stamp` 与超时恢复规则见[反馈有效性](../feedback.md)。
 
 <a id="stop-and-resume"></a>
 
@@ -83,7 +82,7 @@ ros2 topic hz /left_arm_joint_state
 ros2 service call /left_arm_node/emergency_stop std_srvs/srv/Trigger '{}'
 ```
 
-需要恢复时显式调用 `enable`（包含回零）或成功执行 `home`。`cmd_timeout` 只回退慢速，不会自动停止或失能。结束使用时调用失能服务，再在 launch 终端按 Ctrl+C；检查清理日志：
+需要恢复时显式调用 `resume`。`cmd_timeout` 只回退慢速，不会自动停止或失能。结束使用时调用失能服务，再在 launch 终端按 Ctrl+C；检查清理日志：
 
 ```bash
 ros2 service call /left_arm_node/disable std_srvs/srv/Trigger '{}'

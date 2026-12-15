@@ -84,16 +84,27 @@ def ros_node(monkeypatch, wait_for_tasks):
     raw._closed = False
     raw._closing = False
     raw._polling = False
+    # This fixture injects motor samples itself. Polling wire behavior is
+    # covered by the SDK tests, and ROS plan forwarding by test_arm_node.
+    monkeypatch.setattr(raw, "start_polling", lambda plan: None)
     raw._resources_closed = False
     raw._bus_error = None
     raw._kx = SimpleNamespace(get_joint_limits=lambda: [(-3.0, 3.0)] * 7)
     for motor in raw._motors:
         motor._enabled = True
+        for field in (0x06, 0x05, 0x03):
+            motor._on_message(
+                can.Message(
+                    arbitration_id=motor._id,
+                    is_extended_id=False,
+                    data=bytes([field]) + struct.pack("<f", 0.0),
+                )
+            )
     adapter = LinkerBotSDKAdapter.__new__(LinkerBotSDKAdapter)
     adapter._arm = raw
     adapter._arm_type = "a7"
     monkeypatch.setattr(arm_node, "create_arm", lambda **kwargs: adapter)
-    rclpy.init(args=["--ros-args", "-p", "auto_enable:=false"])
+    rclpy.init(args=[])
     node = None
     try:
         node = arm_node.ArmNode()
@@ -260,8 +271,7 @@ def test_old_queued_feedback_is_suppressed(ros_node):
             blocked.set()
             assert release.wait(3)
 
-    with connection._lock:
-        connection._callbacks.insert(0, block_receiver)
+    connection.subscribe(block_receiver)
     published = []
     node.state_pub.publish = published.append
     node._publish_state()
@@ -286,11 +296,11 @@ def test_old_queued_feedback_is_suppressed(ros_node):
         wait_until(
             lambda: all(
                 joint.torque_received_at is not None
-                for joint in raw.get_feedback().joints
+                for joint in raw._read_feedback().joints
             )
         )
-        assert raw.get_feedback().oldest_received_at <= last_rx
-        assert not raw.get_feedback().is_fresh(node.feedback_timeout)
+        assert raw._read_feedback().oldest_received_at <= last_rx
+        assert not raw._read_feedback().is_fresh(node.feedback_timeout)
         node._publish_state()
         assert published == []
     finally:

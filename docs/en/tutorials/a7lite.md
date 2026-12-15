@@ -21,7 +21,6 @@ Edit these fields in `config/arm_config.yaml`, retaining the other parameters:
 
 ```yaml
 arm_type: "a7lite"
-auto_enable: false
 calibrate_zero: false
 left_arm: "can0"
 right_arm: "can1"
@@ -40,7 +39,7 @@ For a separate right-arm session, add `side:=right`. Use `dual_arm.launch.py` fo
 
 ## Enabling and Joint Control
 
-The enable service disables, enables, and homes at slow speed. Check the homing path and clearance. In another activated terminal, call the service and wait for `success: true`:
+The enable service enables the arm without homing. Check the path and call `~/home` separately if needed. In another activated terminal, call the enable service and wait for `success: true`:
 
 ```bash
 ros2 service call /left_arm_node/enable std_srvs/srv/Trigger '{}'
@@ -60,7 +59,7 @@ ros2 topic pub --rate 50 /right_arm_joint_control sensor_msgs/msg/JointState \
   '{name: ["51", "52", "53", "54", "55", "56", "57"], position: [0.05, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}'
 ```
 
-Run only the publisher for the selected arm. The node uses only `name` and `position`; message velocity and torque do not configure control. See [Topics and Joint Control](../topics.md) for reordering, speed transitions, filtering, and rejected input.
+Run only the publisher for the selected arm. The node uses only seven fixed-order `position` values; message velocity and torque do not configure control. See [Topics and Joint Control](../topics.md) for fixed joint order, speed transitions, filtering, and rejected input.
 
 <a id="state-feedback"></a>
 
@@ -71,7 +70,7 @@ ros2 topic echo /left_arm_joint_state --once
 ros2 topic hz /left_arm_joint_state
 ```
 
-For the right arm, use `/right_arm_joint_state`. Messages contain seven-joint position, velocity, and torque. Incomplete or stale feedback pauses publication; repeated caches may reuse timestamps. Publication frequency is not the device sampling frequency. Completeness and host reception age determine whether state is published. See [Feedback Validity](../feedback.md) for `header.stamp` and recovery semantics.
+For the right arm, use `/right_arm_joint_state`. Messages contain seven-joint position, velocity, and torque. Incomplete or stale feedback pauses publication; cached samples are never repeated. Publication frequency is not the device sampling frequency. Completeness and host reception age determine whether state is published. See [Feedback Validity](../feedback.md) for `header.stamp` and recovery semantics.
 
 <a id="stop-and-resume"></a>
 
@@ -83,7 +82,7 @@ Press Ctrl+C in the target publisher terminal, then call software stop. The stop
 ros2 service call /left_arm_node/emergency_stop std_srvs/srv/Trigger '{}'
 ```
 
-Explicitly call `enable` (which includes homing), or successfully execute `home`, to resume. `cmd_timeout` only selects slow speed; it does not automatically stop or disable. At the end, call disable, then press Ctrl+C in the launch terminal and check cleanup logs:
+Explicitly call `resume` to accept new targets. `cmd_timeout` only selects slow speed; it does not automatically stop or disable. At the end, call disable, then press Ctrl+C in the launch terminal and check cleanup logs:
 
 ```bash
 ros2 service call /left_arm_node/disable std_srvs/srv/Trigger '{}'

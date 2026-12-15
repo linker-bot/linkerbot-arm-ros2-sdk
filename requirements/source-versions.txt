@@ -1,4 +1,3 @@
-# Install the latest Arm SDK and Transport sources from main.
-# See docs/environment_setup.md for the ROS Python environment.
-linkerbot-transport[can] @ git+https://github.com/linker-bot/linkerbot-transport.git@main
-linkerbot-arm @ git+https://github.com/linker-bot/linkerbot-arm-python-sdk.git@main
+# Released Python dependencies for the ROS 2 bridge.
+linkerbot-transport[can]==1.0.2
+linkerbot-arm==1.0.1

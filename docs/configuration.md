@@ -8,13 +8,11 @@ launch 从安装空间的 `config/arm_config.yaml` 读取配置。修改源码�
 
 | 配置键 | 当前值 | 含义 |
 | --- | --- | --- |
-| `arm_type` | `"a7lite"` | `a7`、`a7lite`、`p7` |
-| `auto_enable` | `true` | 启动时失能、使能并慢速回零 |
-| `calibrate_zero` | `false` | 启动时标定零位，发生在自动使能前 |
+| `arm_type` | `"a7lite"` | `a7`、`a7lite`、`p7`、`h75` |
 | `left_arm` | `"can4"` | 左臂 SocketCAN 接口 |
 | `right_arm` | `"can2"` | 右臂 SocketCAN 接口 |
 | `position_kp` | `25.0` | A7 Lite 位置环 KP，仅该型号生效 |
-| `publish_rate` | `100.0` | 状态发布定时器频率，Hz |
+| `joint_state_hz` | `100.0` | SDK 联合反馈目标（Hz），可在线修改；Lite 上限 400，其他型号 500 |
 | `feedback_timeout` | `0.5` | 反馈最大主机接收年龄，秒 |
 | `cmd_timeout` | `6.0` | 无有效目标后的慢速回退时间，秒 |
 | `slow_max_velocity` | `0.5` | 启动、回零与恢复速度，rad/s |
@@ -24,17 +22,19 @@ launch 从安装空间的 `config/arm_config.yaml` 读取配置。修改源码�
 
 `calibrate_zero: true` 会把当前位置写成零位，不是运动到已有零位。使用前阅读[标定说明](tools.md#zero-calibration)。
 
+运行中可执行 `ros2 param set /left_arm_node joint_state_hz 300.0`，右臂替换为对应节点名。修改的是 SDK 轮询目标，ROS 会在收到新完整快照时发布。
+
 ## 节点参数与默认值
 
 直接运行节点时，默认 `arm_type=a7`、`can_interface=can0`、`cmd_timeout=3.0`、`startup_delay=6.0`、`filter_window=5`、`position_kp=20.0`，与 YAML 不同。其余上表的运动及发布参数默认值相同。
 
-launch 将 `left_arm` / `right_arm` 转为每个节点的 `can_interface`，将 `calibrate_zero` 转为 `calibrate_zero_on_startup`。直接运行节点须使用节点参数名：
+launch 将 `left_arm` / `right_arm` 转为每个节点的 `can_interface`。直接运行节点须使用节点参数名：
 
 ```bash
 ros2 run linker_arm_ros2 arm_node --ros-args \
   -r __node:=left_arm_node \
   -p side:=left -p arm_type:=a7lite -p can_interface:=can0 \
-  -p auto_enable:=false -p filter_window:=1
+  -p filter_window:=1
 ```
 
 | 仅节点参数 | 默认值 | 说明 |
@@ -47,7 +47,7 @@ ros2 run linker_arm_ros2 arm_node --ros-args \
 
 ## 参数边界
 
-- `publish_rate`、`feedback_timeout`、`cmd_timeout` 必须为有限正数，定时器周期须能以 ROS 纳秒表示。
+- `joint_state_hz`、`feedback_timeout`、`cmd_timeout` 必须为有限正数。
 - `startup_delay` 为有限非负数，`filter_window` 为正整数。
 - `slow_max_velocity` 范围 `(0, 50]`，`normal_max_velocity` 范围 `[0, 50]` rad/s。设为零不代替 SDK 对运动所需正速度的检查。
 - `position_kp` 为可编码为 float32 的有限非负数；`tcp_offset` 必须包含三个有限数值。

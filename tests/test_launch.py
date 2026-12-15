@@ -46,7 +46,7 @@ def evaluated_node(node, context):
     return node.node_name, params
 
 
-@pytest.mark.parametrize("arm_type", ["a7", "a7lite", "p7"])
+@pytest.mark.parametrize("arm_type", ["a7", "a7lite", "p7", "h75"])
 @pytest.mark.parametrize("side", [None, "right"])
 def test_single_arm_launch_selects_side_and_parameters(
     monkeypatch, tmp_path, arm_type, side
@@ -55,9 +55,7 @@ def test_single_arm_launch_selects_side_and_parameters(
         "arm_type": arm_type,
         "left_arm": "can4",
         "right_arm": "can2",
-        "auto_enable": False,
-        "calibrate_zero": True,
-        "publish_rate": "80",
+        "joint_state_hz": "80",
         "feedback_timeout": "0.7",
         "cmd_timeout": "6",
         "slow_max_velocity": "0.4",
@@ -86,9 +84,7 @@ def test_single_arm_launch_selects_side_and_parameters(
         "arm_type": arm_type,
         "side": selected,
         "can_interface": config[f"{selected}_arm"],
-        "auto_enable": False,
-        "calibrate_zero_on_startup": True,
-        "publish_rate": 80.0,
+        "joint_state_hz": 80.0,
         "feedback_timeout": 0.7,
         "cmd_timeout": 6.0,
         "slow_max_velocity": 0.4,
@@ -99,7 +95,7 @@ def test_single_arm_launch_selects_side_and_parameters(
     }
 
 
-@pytest.mark.parametrize("arm_type", ["a7", "a7lite", "p7"])
+@pytest.mark.parametrize("arm_type", ["a7", "a7lite", "p7", "h75"])
 def test_dual_arm_launch_preserves_defaults_and_separate_channels(
     monkeypatch, tmp_path, arm_type
 ):
@@ -116,9 +112,7 @@ def test_dual_arm_launch_preserves_defaults_and_separate_channels(
             "arm_type": arm_type,
             "side": side,
             "can_interface": channel,
-            "auto_enable": True,
-            "calibrate_zero_on_startup": False,
-            "publish_rate": 100.0,
+            "joint_state_hz": 100.0,
             "feedback_timeout": 0.5,
             "cmd_timeout": 3.0,
             "slow_max_velocity": 0.5,

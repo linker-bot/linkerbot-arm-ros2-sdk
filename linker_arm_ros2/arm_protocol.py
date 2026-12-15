@@ -66,7 +66,11 @@ class ArmProtocol(ABC):
 
     @abstractmethod
     def emergency_stop(self) -> None:
-        """急停：立即停止运动，锁定当前位姿。"""
+        """请求保持当前实测位置并锁住目标入口。"""
+
+    def resume(self) -> None:
+        """Release a software stop while enabled, with fresh feedback; never home."""
+        raise NotImplementedError("This adapter does not support resume")
 
     # ── 参数配置 ─────────────────────────────────────────────────
 
@@ -84,7 +88,11 @@ class ArmProtocol(ABC):
 
     # ── 状态读取 ─────────────────────────────────────────────────
 
-    def get_feedback(self):
+    def set_feedback_rate(self, frequency_hz: float) -> None:
+        """Configure the SDK joint polling target rate."""
+        raise NotImplementedError("This adapter cannot configure feedback rate")
+
+    def read_feedback_health(self):
         """Return immutable joint feedback with host monotonic reception times.
 
         Must support ``joints``, ``connected``, ``oldest_received_at`` and
@@ -92,6 +100,14 @@ class ArmProtocol(ABC):
         Never emulate freshness by timestamping the legacy numeric getters.
         """
         raise NotImplementedError("This adapter does not support feedback freshness")
+
+    def get_snapshot(self):
+        """Return the last complete SDK observation without issuing requests."""
+        raise NotImplementedError("This adapter does not support snapshots")
+
+    def wait_for_snapshot(self, previous, timeout):
+        """Wait for a new complete snapshot or disconnection."""
+        raise NotImplementedError("This adapter does not support snapshot wakeups")
 
     @abstractmethod
     def get_angles(self) -> list[float]:

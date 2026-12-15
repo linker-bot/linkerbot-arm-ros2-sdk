@@ -8,13 +8,11 @@ These are the repository's current YAML values, **not all node defaults**.
 
 | Key | Current value | Meaning |
 | --- | --- | --- |
-| `arm_type` | `"a7lite"` | `a7`, `a7lite`, or `p7` |
-| `auto_enable` | `true` | Disable, enable, and home at slow speed during startup |
-| `calibrate_zero` | `false` | Calibrate zero at startup, before automatic enabling |
+| `arm_type` | `"a7lite"` | `a7`, `a7lite`, `p7`, or `h75` |
 | `left_arm` | `"can4"` | Left-arm SocketCAN interface |
 | `right_arm` | `"can2"` | Right-arm SocketCAN interface |
 | `position_kp` | `25.0` | A7 Lite position-loop KP; applies only to that model |
-| `publish_rate` | `100.0` | State publication timer frequency, Hz |
+| `joint_state_hz` | `100.0` | SDK joint feedback target in Hz; adjustable at runtime, up to 400 for Lite and 500 for other models |
 | `feedback_timeout` | `0.5` | Maximum host reception age of feedback, seconds |
 | `cmd_timeout` | `6.0` | Time without accepted targets before slow-speed fallback, seconds |
 | `slow_max_velocity` | `0.5` | Startup, homing, and recovery speed, rad/s |
@@ -24,17 +22,19 @@ These are the repository's current YAML values, **not all node defaults**.
 
 `calibrate_zero: true` stores the current pose as zero; it does not move to an existing zero pose. Read [Zero Calibration](tools.md#zero-calibration) before using it.
 
+Run `ros2 param set /left_arm_node joint_state_hz 300.0` to change the SDK polling target without restarting. ROS publishes when a new complete snapshot arrives.
+
 ## Node Parameters and Defaults
 
 Direct node execution defaults to `arm_type=a7`, `can_interface=can0`, `cmd_timeout=3.0`, `startup_delay=6.0`, `filter_window=5`, and `position_kp=20.0`, which differ from YAML. The other motion and publication defaults in the table match.
 
-Launch maps `left_arm` / `right_arm` to each node's `can_interface`, and `calibrate_zero` to `calibrate_zero_on_startup`. Use node parameter names when running the node directly:
+Launch maps `left_arm` / `right_arm` to each node's `can_interface`. Use node parameter names when running the node directly:
 
 ```bash
 ros2 run linker_arm_ros2 arm_node --ros-args \
   -r __node:=left_arm_node \
   -p side:=left -p arm_type:=a7lite -p can_interface:=can0 \
-  -p auto_enable:=false -p filter_window:=1
+  -p filter_window:=1
 ```
 
 | Node-only parameter | Default | Meaning |
@@ -47,7 +47,7 @@ Current launch files do not forward `world_frame` or `tcp_offset` from YAML. Set
 
 ## Valid Values
 
-- `publish_rate`, `feedback_timeout`, and `cmd_timeout` must be finite and positive; the timer period must fit ROS nanoseconds.
+- `joint_state_hz`, `feedback_timeout`, and `cmd_timeout` must be finite and positive.
 - `startup_delay` must be finite and nonnegative; `filter_window` must be a positive integer.
 - `slow_max_velocity` is in `(0, 50]`, and `normal_max_velocity` in `[0, 50]` rad/s. Zero does not bypass the SDK's positive-speed requirement for motion.
 - `position_kp` must be finite, nonnegative, and representable as float32. `tcp_offset` must contain three finite numbers.

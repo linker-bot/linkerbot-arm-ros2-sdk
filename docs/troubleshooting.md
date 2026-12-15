@@ -29,7 +29,7 @@ python -c "import linkerbot_arm; print(linkerbot_arm.__file__)"
 export LINKERBOT_ARM_SRC=/absolute/path/to/linkerbot-arm-python/src
 ```
 
-也接受仓库根目录，但不会覆盖已可导入的 SDK。修改来源后重启 Python/节点。自动发现只识别旧目录名 `linkerbot-arm`；新目录名应安装或显式设置路径。旧 `LINKERBOT_SDK_SRC` 只是兼容别名，不加载旧 `linkerbot` 聚合包。缺少 `home_cancellable` / `get_feedback` 时按当前源码清单重新安装。
+也接受仓库根目录，但不会覆盖已可导入的 SDK。修改来源后重启 Python/节点。自动发现只识别旧目录名 `linkerbot-arm`；新目录名应安装或显式设置路径。旧 `LINKERBOT_SDK_SRC` 只是兼容别名，不加载旧 `linkerbot` 聚合包。缺少 `home_cancellable` / `wait_for_snapshot` 时按当前源码清单重新安装。
 
 ## CAN 或电机初始化失败
 
@@ -55,7 +55,7 @@ ros2 topic info /left_arm_joint_state --verbose
 
 ## 控制目标不生效
 
-先确认使能/回零服务成功，再检查七个有限角度、关节名称、SDK 限位以及节点日志。停止后须显式使能或成功回零；生命周期忙碌时不接收目标，速度配置时仅保留最新合法目标。控制消息的速度字段不会配置电机速度。详见[话题与关节控制](topics.md)。
+先确认使能/回零服务成功，再检查七个有限角度、关节名称、SDK 限位以及节点日志。停止后须显式调用 `resume`；生命周期忙碌时不接收目标，速度配置时仅保留最新合法目标。控制消息的速度字段不会配置电机速度。详见[话题与关节控制](topics.md)。
 
 P7 首帧保持测量位置，后续输入受速度/加速度限幅；测试流式控制时须持续发布。`cmd_timeout` 只回退慢速，不等于停止。
 

@@ -21,13 +21,12 @@ Edit `~/linkerbot_ws/src/linkerbot-arm-ros2/config/arm_config.yaml`. Example for
 
 ```yaml
 arm_type: "a7lite"  # a7 | a7lite | p7
-auto_enable: false
 calibrate_zero: false
 left_arm: "can0"
 right_arm: "can1"
 ```
 
-Change these fields and retain the remaining parameters. The repository defaults to `can4` for the left arm and `can2` for the right; replace them to match your devices. `auto_enable: false` prevents automatic homing at startup; it does not disable hardware already enabled by another process. See [Configuration](configuration.md) for all values.
+Set the fields to match the device. Startup opens polling. Call `enable` explicitly and use `home` separately when needed.
 
 Launch reads the installed configuration. Rebuild after editing so the next launch uses the updated file:
 
@@ -64,7 +63,7 @@ ros2 topic echo /left_arm_joint_state --once
 
 Left-arm names are `"61"` through `"67"`; right-arm names are `"51"` through `"57"`. `position` uses rad, `velocity` uses rad/s, and `effort` uses N·m. Only complete, fresh feedback is published. If no message arrives, see [Feedback Validity](feedback.md).
 
-## 5. Enable and Home
+## 5. Enable
 
 Ensure that the arm has room to home, then call:
 
@@ -72,7 +71,7 @@ Ensure that the arm has room to home, then call:
 ros2 service call /left_arm_node/enable std_srvs/srv/Trigger '{}'
 ```
 
-This service disables, enables, and homes the arm at slow speed; it does more than turn on the motors. Wait for `success: true` before starting control. For the right arm, use `/right_arm_node/enable`. Continue with the [A7](tutorials/a7.md), [A7 Lite](tutorials/a7lite.md), or [P7](tutorials/p7.md) target and feedback examples. See [Topics and Joint Control](topics.md) for the shared message format.
+Wait for the enable service to succeed before commanding the arm. Use the separate `home` service only when you intend to move to zero.
 
 ## 6. Stop and Exit
 
@@ -83,6 +82,6 @@ ros2 service call /left_arm_node/emergency_stop std_srvs/srv/Trigger '{}'
 ros2 service call /left_arm_node/disable std_srvs/srv/Trigger '{}'
 ```
 
-After stopping, explicitly enable or successfully home to resume control. Press Ctrl+C in the launch terminal to exit. The node cancels tasks, attempts to disable the arm, and closes the SDK; handle any cleanup error reported in the logs. See [Lifecycle Services](services.md) for response semantics and limits.
+After stopping, explicitly call `resume` to resume control. Press Ctrl+C in the launch terminal to exit. The node cancels tasks, attempts to disable the arm, and closes the SDK; handle any cleanup error reported in the logs. See [Lifecycle Services](services.md) for response semantics and limits.
 
 [Back to overview](environment_setup.md)

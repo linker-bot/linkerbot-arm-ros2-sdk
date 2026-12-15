@@ -91,14 +91,14 @@ sys.meta_path.insert(0, source_guard)
 VERIFY_CANONICAL_SDK = """
 from linker_arm_ros2 import sdk_adapter
 import linkerbot_arm
-from linkerbot_arm import A7, A7lite, P7
+from linkerbot_arm import A7, A7lite, H75, P7
 # Base SDK dependencies remain available when its wheel shares their site-packages.
 import pathlib
 import numpy
 import scipy
 
-assert sdk_adapter._ARM_CLASSES == {'a7': A7, 'a7lite': A7lite, 'p7': P7}
-assert all(cls.__module__.startswith('linkerbot_arm.') for cls in (A7, A7lite, P7))
+assert sdk_adapter._ARM_CLASSES == {'a7': A7, 'a7lite': A7lite, 'p7': P7, 'h75': H75}
+assert all(cls.__module__.startswith('linkerbot_arm.') for cls in (A7, A7lite, P7, H75))
 assert pathlib.Path(numpy.__file__).is_file()
 assert pathlib.Path(scipy.__file__).is_file()
 assert 'linkerbot' not in sys.modules

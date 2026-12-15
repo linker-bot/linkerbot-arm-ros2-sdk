@@ -31,7 +31,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p pytest_timeout tests
 cd ~/linkerbot_ws/src/linkerbot-arm-ros2
 mkdir -p ../arm-docker-deps
 git clone --branch 1.0.1 https://github.com/linker-bot/linkerbot-arm-python-sdk.git ../arm-docker-deps/sdk
-git clone --branch 1.0.2 https://github.com/linker-bot/linkerbot-transport.git ../arm-docker-deps/transport
+git clone --branch 1.0.1 https://github.com/linker-bot/linkerbot-transport.git ../arm-docker-deps/transport
 bash docker/verify.sh humble ../arm-docker-deps/sdk ../arm-docker-deps/transport
 bash docker/verify.sh jazzy ../arm-docker-deps/sdk ../arm-docker-deps/transport
 ```

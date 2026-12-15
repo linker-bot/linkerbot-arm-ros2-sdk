@@ -12,7 +12,7 @@ Control left and right LinkerBot A7, A7 Lite, P7, and H75 arms through ROS2 topi
 
 The [Developer User Manual](docs/en/environment_setup.md) covers configuration, lifecycle services, feedback timestamps, calibration, troubleshooting, and [Docker validation](docs/en/testing.md).
 
-The ROS 2 Python module is `linker_arm_ros2`. Install the paired [SDK versions](requirements/source-versions.txt): Arm 1.0.1 and Transport 1.0.2. Start the node for feedback, and use separate `enable` and `home` services when needed.
+The ROS 2 Python module is `linker_arm_ros2`. Install the paired [SDK versions](requirements/source-versions.txt): Arm 1.0.1 and Transport 1.0.1. Start the node for feedback, and use separate `enable` and `home` services when needed.
 
 ## Development and Validation
 

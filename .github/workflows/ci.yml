@@ -77,13 +77,13 @@ jobs:
           persist-credentials: false
           repository: ${{ env.CI_DEPENDENCY_OWNER }}/linkerbot-transport
           path: .ci/transport
-          ref: ${{ inputs.dependency_ref || 'd09367598ec5501937cdb4441cca4f92d465d6a4' }}
+          ref: ${{ inputs.dependency_ref || '82f371df1217f689790e8db978c6a19b006a0304' }}
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: ${{ env.CI_DEPENDENCY_OWNER }}/linkerbot-arm-python-sdk
           path: .ci/arm
-          ref: ${{ inputs.dependency_ref || 'e75fd4e75835a8f419b121f02be03cc20ef29a78' }}
+          ref: ${{ inputs.dependency_ref || '5cea256f54e362532b96f7a3ab8847c73f6fe11a' }}
       - name: Build and test the ROS environment with the selected SDK
         run: bash docker/verify.sh "${{ matrix.ros }}" "$PWD/.ci/arm" "$PWD/.ci/transport" "$PWD/reports/${{ matrix.ros }}"
       - uses: actions/upload-artifact@v7

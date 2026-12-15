@@ -38,7 +38,7 @@ The SDK requires Pinocchio when constructing an arm, including for joint-only co
 
 <a id="paired-sdk"></a>
 
-Install Arm 1.0.1 and Transport 1.0.2 together after both are available on PyPI.
+After Arm 1.0.1 is published to PyPI, use the version list to install it with Transport 1.0.1.
 
 ```bash
 python -m pip install -c "$ARM_CONSTRAINTS" -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"

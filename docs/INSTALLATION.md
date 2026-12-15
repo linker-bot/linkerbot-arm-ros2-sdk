@@ -38,7 +38,7 @@ SDK 构造机械臂时需要 Pinocchio，即使只做关节控制也不能省略
 
 <a id="paired-sdk"></a>
 
-等 PyPI 上可以安装两个版本后，按清单一起安装 Arm 1.0.1 和 Transport 1.0.2。
+Arm 1.0.1 发布到 PyPI 后，按清单安装 Arm 1.0.1 和已发布的 Transport 1.0.1。
 
 ```bash
 python -m pip install -c "$ARM_CONSTRAINTS" -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"

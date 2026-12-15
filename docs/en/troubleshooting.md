@@ -29,7 +29,7 @@ An importable `linkerbot_arm` takes precedence over source environment variables
 export LINKERBOT_ARM_SRC=/absolute/path/to/linkerbot-arm-python/src
 ```
 
-The repository root is also accepted, but this does not override an already importable SDK. Restart Python/the node after changing the source. Automatic discovery recognizes only the older `linkerbot-arm` directory name; install the renamed checkout or specify its path. `LINKERBOT_SDK_SRC` is a deprecated alias, not a loader for the old `linkerbot` aggregate package. Reinstall from the current manifest if `home_cancellable` / `get_feedback` are missing.
+The repository root is also accepted, but this does not override an already importable SDK. Restart Python/the node after changing the source. Automatic discovery recognizes only the older `linkerbot-arm` directory name; install the renamed checkout or specify its path. `LINKERBOT_SDK_SRC` is a deprecated alias, not a loader for the old `linkerbot` aggregate package. Reinstall from the current manifest if `home_cancellable` / `wait_for_snapshot` are missing.
 
 ## CAN or Motor Initialization Fails
 
@@ -55,7 +55,7 @@ Check the side, namespace, ROS domain, and QoS. Inspect `Joint state publication
 
 ## Targets Have No Effect
 
-Confirm successful enabling/homing, then check seven finite angles, joint names, SDK limits, and node logs. After stopping, explicitly enable or successfully home. Targets are not accepted during lifecycle tasks; during speed configuration, only the latest valid target is retained. The control message's velocity field does not configure motor speed. See [Topics and Joint Control](topics.md).
+Confirm successful enabling/homing, then check seven finite angles, joint names, SDK limits, and node logs. After stopping, explicitly call `resume`. Targets are not accepted during lifecycle tasks; during speed configuration, only the latest valid target is retained. The control message's velocity field does not configure motor speed. See [Topics and Joint Control](topics.md).
 
 P7's first frame holds measured position and subsequent inputs are velocity/acceleration limited; publish continuously when testing streaming. `cmd_timeout` only returns to slow speed, not a stopped state.
 

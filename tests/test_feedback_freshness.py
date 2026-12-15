@@ -29,15 +29,17 @@ def sample(received, **kwargs):
 
 
 @pytest.fixture
-def node(monkeypatch):
+def node(monkeypatch, snapshot_for):
     def forbidden(*args, **kwargs):
         pytest.fail("Freshness tests must not open physical CAN")
 
     monkeypatch.setattr(can, "Bus", forbidden)
     monkeypatch.setattr(can.interface, "Bus", forbidden)
     fake = Mock()
+    fake.get_snapshot.side_effect = lambda: snapshot_for(fake.read_feedback_health())
     monkeypatch.setattr(arm_node, "create_arm", lambda **kwargs: fake)
-    rclpy.init(args=["--ros-args", "-p", "auto_enable:=false"])
+    monkeypatch.setattr(arm_node.ArmNode, "_watch_snapshots", lambda self: None)
+    rclpy.init(args=[])
     instance = arm_node.ArmNode()
     instance.state_pub.publish = Mock()
     instance.host_time = 100.0
@@ -49,7 +51,7 @@ def node(monkeypatch):
     monkeypatch.setattr(instance, "get_logger", lambda: Mock())
     monkeypatch.setattr(arm_node.time, "monotonic", lambda: instance.host_time)
     # Seed the first clock observation, before the next received sample.
-    fake.get_feedback.return_value = sample(99.9)
+    fake.read_feedback_health.return_value = sample(99.9)
     instance._publish_state()
     assert instance.state_pub.publish.call_count == 0
     yield instance
@@ -67,8 +69,8 @@ def stamp(node):
     return msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
 
 
-def test_repeated_cache_keeps_stamp_then_expires_and_recovers(node):
-    node.arm.get_feedback.return_value = sample(100.005)
+def test_repeated_snapshot_is_skipped_then_expires_and_recovers(node):
+    node.arm.read_feedback_health.return_value = sample(100.005)
     advance(node)
     node._publish_state()
     assert node.state_pub.publish.call_count == 1, node._feedback_problem
@@ -81,15 +83,15 @@ def test_repeated_cache_keeps_stamp_then_expires_and_recovers(node):
     advance(node, 0.2)
     node._publish_state()
     assert stamp(node) == first_stamp
-    assert node.state_pub.publish.call_count == 2
+    assert node.state_pub.publish.call_count == 1
     advance(node, 0.31)
     node._publish_state()
-    assert node.state_pub.publish.call_count == 2
+    assert node.state_pub.publish.call_count == 1
     assert "stale" in node._feedback_problem
-    node.arm.get_feedback.return_value = sample(node.host_time)
+    node.arm.read_feedback_health.return_value = sample(node.host_time)
     advance(node)
     node._publish_state()
-    assert node.state_pub.publish.call_count == 3
+    assert node.state_pub.publish.call_count == 2
     assert stamp(node) > first_stamp
     assert node._feedback_problem is None
     node.arm.get_angles.assert_not_called()
@@ -99,7 +101,7 @@ def test_repeated_cache_keeps_stamp_then_expires_and_recovers(node):
 @pytest.mark.parametrize("number", [int, float, np.float32])
 def test_numeric_feedback_is_published_as_ros_float64(node, number):
     joint = JointFeedback(number(1), number(2), number(3), 100.005, 100.005, 100.005)
-    node.arm.get_feedback.return_value = ArmFeedback((joint,) * 7, True)
+    node.arm.read_feedback_health.return_value = ArmFeedback((joint,) * 7, True)
     advance(node)
     node._publish_state()
     assert node.state_pub.publish.call_count == 1, node._feedback_problem
@@ -143,10 +145,10 @@ def test_invalid_feedback_suppresses_complete_message(node, fault):
     elif fault == "future":
         joint = replace(joint, angle_received_at=101.0)
     elif fault == "error":
-        node.arm.get_feedback.side_effect = RuntimeError("receive failure")
+        node.arm.read_feedback_health.side_effect = RuntimeError("receive failure")
     if len(received.joints) == 7:
         received = replace(received, joints=received.joints[:-1] + (joint,))
-    node.arm.get_feedback.return_value = received
+    node.arm.read_feedback_health.return_value = received
     advance(node)
     node._publish_state()
     node.state_pub.publish.assert_not_called()
@@ -159,7 +161,7 @@ def test_clock_jumps_require_new_feedback_from_every_field(node, simulated, jump
     # Switching clock type resets history, then establish a new sample.
     advance(node)
     node._publish_state()
-    node.arm.get_feedback.return_value = sample(node.host_time + 0.005)
+    node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
     advance(node)
     node._publish_state()
     count = node.state_pub.publish.call_count
@@ -171,7 +173,7 @@ def test_clock_jumps_require_new_feedback_from_every_field(node, simulated, jump
     advance(node)
     node._publish_state()  # unchanged pre-jump cache is still refused
     assert node.state_pub.publish.call_count == count
-    node.arm.get_feedback.return_value = sample(node.host_time + 0.005)
+    node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
     advance(node)
     node._publish_state()
     assert node.state_pub.publish.call_count == count + 1
@@ -181,7 +183,7 @@ def test_paused_sim_time_does_not_pause_feedback_expiry(node):
     node.test_clock.ros_time_is_active = True
     advance(node)
     node._publish_state()
-    node.arm.get_feedback.return_value = sample(node.host_time + 0.005)
+    node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
     advance(node, ros_delta=0.0)
     node._publish_state()
     first = stamp(node)
@@ -189,7 +191,7 @@ def test_paused_sim_time_does_not_pause_feedback_expiry(node):
     node._publish_state()
     assert node.state_pub.publish.call_count == 1
     assert "stale" in node._feedback_problem
-    node.arm.get_feedback.return_value = sample(node.host_time)
+    node.arm.read_feedback_health.return_value = sample(node.host_time)
     advance(node, 0.01, 0.0)
     node._publish_state()
     assert node.state_pub.publish.call_count == 2
@@ -201,7 +203,7 @@ def test_connection_closed_while_reading_does_not_publish(node):
         node._connection_closed = True
         return sample(100.005)
 
-    node.arm.get_feedback.side_effect = read_then_close
+    node.arm.read_feedback_health.side_effect = read_then_close
     advance(node)
     node._publish_state()
     node.state_pub.publish.assert_not_called()
@@ -243,7 +245,8 @@ def test_real_sdk_decoder_to_ros_chain_and_bus_fault(node, cls):
                     data=bytes.fromhex("01ffffffff00071e"),
                 )
             )
-    node.arm.get_feedback.side_effect = sdk.get_feedback
+    node.arm.read_feedback_health.side_effect = sdk._read_feedback
+    node.arm.get_snapshot.side_effect = sdk.get_snapshot
     advance(node, 0.005)
     node._publish_state()
     assert node.state_pub.publish.call_count == 1
@@ -275,18 +278,19 @@ def test_scaled_sim_time_uses_observations_not_wall_age():
 
 
 def test_faster_fields_do_not_advance_the_oldest_sample_stamp(node):
-    node.arm.get_feedback.return_value = sample(100.005)
+    node.arm.read_feedback_health.return_value = sample(100.005)
     advance(node)
     node._publish_state()
     first = stamp(node)
     advance(node, 0.1)
     updated = sample(node.host_time)
     last = replace(updated.joints[-1], torque_received_at=100.005)
-    node.arm.get_feedback.return_value = replace(
+    node.arm.read_feedback_health.return_value = replace(
         updated, joints=updated.joints[:-1] + (last,)
     )
     node._publish_state()
     assert stamp(node) == first
+    assert node.state_pub.publish.call_count == 1
 
 
 @pytest.mark.parametrize("timeout", ["0.0", "-0.5", ".nan", ".inf"])
@@ -296,8 +300,6 @@ def test_invalid_timeout_is_rejected_before_opening_sdk(monkeypatch, timeout):
     rclpy.init(
         args=[
             "--ros-args",
-            "-p",
-            "auto_enable:=false",
             "-p",
             "feedback_timeout:=" + timeout,
         ]
@@ -314,7 +316,7 @@ def test_large_forward_sim_steps_keep_old_stamp_and_accept_new_samples(node):
     node.test_clock.ros_time_is_active = True
     advance(node)
     node._publish_state()
-    node.arm.get_feedback.return_value = sample(node.host_time + 0.005)
+    node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
     advance(node)
     node._publish_state()
     first = stamp(node)
@@ -323,7 +325,7 @@ def test_large_forward_sim_steps_keep_old_stamp_and_accept_new_samples(node):
     assert stamp(node) == first  # old sample does not acquire the forward step
     for _ in range(5):
         previous_ros = node.ros_ns
-        node.arm.get_feedback.return_value = sample(node.host_time + 0.005)
+        node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
         advance(node, 0.01, 5.0)
         node._publish_state()
         assert node._feedback_problem is None

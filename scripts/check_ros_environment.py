@@ -84,7 +84,12 @@ def main():
         from linkerbot_arm.arm.kinetix import ArmKinetix
 
         for cls in (A7, A7lite, P7):
-            for capability in ("home_cancellable", "get_feedback"):
+            for capability in (
+                "home_cancellable",
+                "get_snapshot",
+                "wait_for_snapshot",
+                "set_angles",
+            ):
                 if not callable(getattr(cls, capability, None)):
                     raise ValueError(
                         f"{cls.__name__} lacks {capability}; install the paired SDK"

@@ -6,7 +6,7 @@
 
 [Installation and Build](INSTALLATION.md): choose Humble or Jazzy, install the latest SDK and Transport from `main`, and build the ROS2 package. Then connect the device and choose its model guide.
 
-Before starting, confirm the model, side, and CAN interface. The repository defaults to `auto_enable: true`, which enables and homes the arm at slow speed. The [first-session example](getting_started.md) disables automatic enabling and starts motion through a service.
+Startup opens polling. Enable and home are separate services.
 
 ### Supported Environments
 
@@ -36,7 +36,7 @@ Choose the model and expand its configuration, control, feedback, stopping, and 
 
 Model guides refer to these shared interface references:
 
-- [Topics and Joint Control](topics.md): target format, named joints, speed transitions, and filtering.
+- [Topics and Joint Control](topics.md): target format, fixed joint order, speed transitions, and filtering.
 - [Lifecycle Services](services.md): enable, disable, home, software stop, reset errors, and calibrate zero.
 - [Feedback Validity](feedback.md): publication pauses, recovery, and `header.stamp` semantics.
 

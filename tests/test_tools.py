@@ -34,3 +34,9 @@ def test_tools_construct_canonical_arm(monkeypatch, script, arm_type):
     arm = module.create_arm(arm_type, "right", "can1")
     assert arm is cls.return_value
     cls.assert_called_once_with(side="right", interface_name="can1")
+    if script == "test_lifecycle":
+        arm.start_polling.assert_called_once_with(
+            linkerbot_arm.PollingPlan(joint_state_hz=300, temperature_hz=1)
+        )
+    else:
+        arm.start_polling.assert_not_called()

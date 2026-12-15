@@ -3,7 +3,7 @@
 纯 Python SDK 生命周期测试脚本（不依赖 ROS2）。
 
 模拟 arm_node.py 的完整生命周期，用于隔离定位 SDK 问题和 ROS2 集成问题：
-  1. 创建双臂 SDK 实例
+  1. 创建双臂 SDK 实例并显式开始联合反馈
   2. disable → 0.1s → enable → 0.2s（与 arm_node.py 时序一致）
   3. set_velocities(slow) → home_cancellable(shutdown_event)
   4. 状态读取（get_angles / get_velocities / get_torques）
@@ -73,6 +73,14 @@ def create_arm(arm_type, side, can_interface):
     print(f"  [{side}] 创建 {arm_type} 实例, CAN={can_interface} ...")
     t0 = time.perf_counter()
     arm = cls(side=side, interface_name=can_interface)
+    try:
+        arm.start_polling(_sdk.PollingPlan(joint_state_hz=300, temperature_hz=1))
+    except BaseException:
+        try:
+            arm.close()
+        except BaseException as error:  # noqa: BLE001 - preserve the setup failure.
+            print(f"  [{side}] 轮询启动失败后关闭 SDK 失败: {error}", file=sys.stderr)
+        raise
     dt = time.perf_counter() - t0
     print(f"  [{side}] 创建成功 ({dt:.3f}s)")
     return arm

@@ -17,17 +17,21 @@ from linker_arm_ros2 import arm_node
 
 
 class FakeArm:
-    def __init__(self):
+    def __init__(self, snapshot_for):
         self.started = threading.Event()
         self.release = threading.Event()
         self.calls = []
         self.fail = None
         self.targets = 0
+        self.snapshot_for = snapshot_for
 
     def _call(self, name):
         self.calls.append(name)
         if self.fail == name:
             raise RuntimeError(f"injected {name} failure")
+
+    def set_feedback_rate(self, frequency_hz):
+        assert frequency_hz == 100.0
 
     def enable(self):
         self._call("enable")
@@ -53,11 +57,18 @@ class FakeArm:
     def set_angles(self, values):
         self._call("target")
 
-    def get_feedback(self):
+    def read_feedback_health(self):
         received = time.monotonic()
         return ArmFeedback(
             (JointFeedback(0, 0, 0, received, received, received),) * 7, True
         )
+
+    def get_snapshot(self):
+        return self.snapshot_for(self.read_feedback_health())
+
+    def wait_for_snapshot(self, previous, timeout):
+        threading.Event().wait(0.01)
+        return self.get_snapshot()
 
     def get_angles(self):
         return [0.0] * 7
@@ -73,7 +84,7 @@ class FakeArm:
 
 
 @pytest.fixture
-def context(monkeypatch):
+def context(monkeypatch, snapshot_for):
     import can
 
     def forbid_can(*args, **kwargs):
@@ -81,7 +92,7 @@ def context(monkeypatch):
 
     monkeypatch.setattr(can, "Bus", forbid_can)
     monkeypatch.setattr(can.interface, "Bus", forbid_can)
-    sdk = FakeArm()
+    sdk = FakeArm(snapshot_for)
     monkeypatch.setattr(arm_node, "create_arm", lambda **kwargs: sdk)
     monkeypatch.setattr(arm_node.time, "sleep", lambda duration: None)
     monkeypatch.setattr(
@@ -89,9 +100,7 @@ def context(monkeypatch):
         "_pause",
         lambda self, cancel, duration: self._check_task(cancel),
     )
-    rclpy.init(
-        args=["--ros-args", "-p", "auto_enable:=false", "-p", "arm_type:=a7lite"]
-    )
+    rclpy.init(args=["--ros-args", "-p", "arm_type:=a7lite"])
     yield sdk
     sdk.release.set()
     if rclpy.ok():
@@ -147,22 +156,40 @@ def test_home_can_be_stopped_while_state_publication_continues(context, stop_nam
     assert sdk.calls.count("close") == 1
 
 
-@pytest.mark.parametrize("stage", ["enable", "kp", "home"])
-def test_startup_failure_after_partial_enable_disables_and_closes(context, stage):
+def test_startup_passive_enable_and_home_are_separate(context):
+    sdk = context
+    node = arm_node.ArmNode()
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    try:
+        assert not sdk.calls and not node.enabled
+        enable = node.create_client(Trigger, "/arm_node/enable")
+        future = enable.call_async(Trigger.Request())
+        spin_until(executor, future.done)
+        assert future.result().success and node.enabled
+        assert sdk.calls == ["enable", "kp"]
+    finally:
+        node.destroy_node()
+        executor.shutdown()
+
+
+@pytest.mark.parametrize("stage", ["enable", "kp"])
+def test_enable_failure_after_partial_enable_disables_and_closes(context, stage):
     sdk = context
     sdk.fail = stage
     node = arm_node.ArmNode()
-    node.auto_enable = True
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
     try:
-        future = node._tasks.submit(node._startup)
-        assert _wait_future(future)
-        assert not future.result()[0]
-        assert "enable" in sdk.calls
+        enable = node.create_client(Trigger, "/arm_node/enable")
+        future = enable.call_async(Trigger.Request())
+        spin_until(executor, future.done)
+        assert not future.result().success
         assert sdk.calls[-2:] == ["disable", "close"]
-        assert node._connection_closed
-        assert not node.enabled
+        assert node._connection_closed and not node.enabled
     finally:
         node.destroy_node()
+        executor.shutdown()
     assert sdk.calls.count("close") == 1
 
 
@@ -244,28 +271,6 @@ def test_task_thread_start_failure_releases_admission(context, monkeypatch):
         assert future.result() == (True, "done")
     finally:
         node.destroy_node()
-
-
-def test_automatic_startup_home_is_interruptible(context):
-    sdk = context
-    rclpy.shutdown()
-    rclpy.init(args=["--ros-args", "-p", "arm_type:=a7lite"])
-    node = arm_node.ArmNode()
-    executor = SingleThreadedExecutor()
-    executor.add_node(node)
-    client = node.create_client(Trigger, "/arm_node/disable")
-    try:
-        assert sdk.started.wait(1)
-        assert client.wait_for_service(timeout_sec=1)
-        result = client.call_async(Trigger.Request())
-        spin_until(executor, result.done)
-        assert result.result().success
-        assert not node.enabled
-        assert not node._tasks.busy
-        assert "close" not in sdk.calls
-    finally:
-        node.destroy_node()
-        executor.shutdown()
 
 
 def test_failed_node_close_can_be_retried(context):

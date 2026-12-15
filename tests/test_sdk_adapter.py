@@ -16,7 +16,7 @@ OPERATIONS = [
     ("enable", "enable", (), {}),
     ("disable", "disable", (), {}),
     ("reset_error", "reset_error", (), {}),
-    ("set_angles", "_set_angles", ([0.1] * 7,), {}),
+    ("set_angles", "set_angles", ([0.1] * 7,), {}),
     ("move_j", "move_j", ([0.1] * 7,), {"blocking": False}),
     ("home", "home", (), {"blocking": False}),
     ("emergency_stop", "emergency_stop", (), {}),
@@ -81,7 +81,7 @@ def test_default_blocking_is_preserved(monkeypatch, operation, args):
 
 def test_sdk_errors_reach_callers(monkeypatch):
     cls = create_autospec(sdk_adapter.A7)
-    cls.return_value._set_angles.side_effect = ValueError("invalid angle")
+    cls.return_value.set_angles.side_effect = ValueError("invalid angle")
     monkeypatch.setitem(sdk_adapter._ARM_CLASSES, "a7", cls)
     with pytest.raises(ValueError, match="invalid angle"):
         create_arm("a7", "left", "can0").set_angles([99.0] * 7)
@@ -114,9 +114,20 @@ def test_feedback_passthrough(monkeypatch, arm_type):
     cls = create_autospec(sdk_adapter._ARM_CLASSES[arm_type])
     monkeypatch.setitem(sdk_adapter._ARM_CLASSES, arm_type, cls)
     arm = create_arm(arm_type, "left", "can0")
-    assert arm.get_feedback() is cls.return_value.get_feedback.return_value
-    cls.return_value.get_feedback.assert_called_once_with()
+    assert arm.read_feedback_health() is cls.return_value._read_feedback.return_value
+    cls.return_value._read_feedback.assert_called_once_with()
     cls.return_value.get_state.assert_not_called()
+
+
+def test_lite_feedback_target_is_passed_to_the_sdk(monkeypatch):
+    cls = create_autospec(sdk_adapter.A7lite)
+    monkeypatch.setitem(sdk_adapter._ARM_CLASSES, "a7lite", cls)
+    arm = create_arm("a7lite", "left", "can0")
+    cls.return_value.start_polling.assert_not_called()
+    arm.set_feedback_rate(400.0)
+    cls.return_value.start_polling.assert_called_once_with(
+        sdk_adapter._sdk.PollingPlan(joint_state_hz=400.0, temperature_hz=1.0)
+    )
 
 
 def test_sdk_without_feedback_is_rejected_before_can_open(monkeypatch):

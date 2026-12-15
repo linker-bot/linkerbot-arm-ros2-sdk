@@ -30,9 +30,7 @@ def generate_launch_description():
 
     shared_params = {
         "arm_type": cfg["arm_type"],
-        "auto_enable": cfg.get("auto_enable", True),
-        "calibrate_zero_on_startup": cfg.get("calibrate_zero", False),
-        "publish_rate": float(cfg.get("publish_rate", 100.0)),
+        "joint_state_hz": float(cfg.get("joint_state_hz", 100.0)),
         "feedback_timeout": float(cfg.get("feedback_timeout", 0.5)),
         "cmd_timeout": float(cfg.get("cmd_timeout", 3.0)),
         "slow_max_velocity": float(cfg.get("slow_max_velocity", 0.5)),

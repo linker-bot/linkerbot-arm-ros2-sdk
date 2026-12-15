@@ -21,13 +21,12 @@ ip -details link show can0
 
 ```yaml
 arm_type: "a7lite"  # a7 | a7lite | p7
-auto_enable: false
 calibrate_zero: false
 left_arm: "can0"
 right_arm: "can1"
 ```
 
-修改对应字段，保留文件里的其余参数。仓库默认接口为左臂 `can4`、右臂 `can2`，须按实际设备替换。`auto_enable: false` 避免启动即回零；它不会失能已经由其他程序使能的硬件。所有配置值见[配置参数](configuration.md)。
+按实际连接修改这些字段。启动只开启轮询，随后用 `enable` 服务使能；需要回零时调用 `home`。
 
 launch 读取安装空间中的配置。修改后重新构建，保证启动时使用新文件：
 
@@ -64,7 +63,7 @@ ros2 topic echo /left_arm_joint_state --once
 
 左臂 `name` 为 `"61"` 到 `"67"`，右臂为 `"51"` 到 `"57"`。`position` 单位 rad，`velocity` 单位 rad/s，`effort` 单位 N·m。仅完整且新鲜的反馈会发布；没有消息时查看[反馈有效性](feedback.md)。
 
-## 5. 使能并回零
+## 5. 使能
 
 确认机械臂周围有足够回零空间后调用：
 
@@ -72,7 +71,7 @@ ros2 topic echo /left_arm_joint_state --once
 ros2 service call /left_arm_node/enable std_srvs/srv/Trigger '{}'
 ```
 
-此服务执行失能、使能和慢速回零，不只是打开电机。收到 `success: true` 后再开始控制。右臂将路径改为 `/right_arm_node/enable`。继续阅读 [A7](tutorials/a7.md)、[A7 Lite](tutorials/a7lite.md) 或 [P7](tutorials/p7.md) 的目标与反馈示例；通用消息格式见[话题与关节控制](topics.md)。
+此服务只使能。需要回零时，确认路径后单独调用 `/left_arm_node/home`。收到 `success: true` 后再开始控制。右臂将路径改为 `/right_arm_node/enable`。继续阅读 [A7](tutorials/a7.md)、[A7 Lite](tutorials/a7lite.md) 或 [P7](tutorials/p7.md) 的目标与反馈示例；通用消息格式见[话题与关节控制](topics.md)。
 
 ## 6. 停止与退出
 
@@ -83,6 +82,6 @@ ros2 service call /left_arm_node/emergency_stop std_srvs/srv/Trigger '{}'
 ros2 service call /left_arm_node/disable std_srvs/srv/Trigger '{}'
 ```
 
-停止后须显式使能或成功回零才恢复控制。退出时在 launch 终端按 Ctrl+C，节点会取消任务、尝试失能并关闭 SDK；清理异常须根据日志处理。服务语义与响应边界见[生命周期服务](services.md)。
+停止后须显式调用 `resume`才恢复控制。退出时在 launch 终端按 Ctrl+C，节点会取消任务、尝试失能并关闭 SDK；清理异常须根据日志处理。服务语义与响应边界见[生命周期服务](services.md)。
 
 [返回总览](environment_setup.md)

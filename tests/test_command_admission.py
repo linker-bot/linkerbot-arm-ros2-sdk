@@ -31,11 +31,11 @@ def node(monkeypatch, wait_for_tasks):
     monkeypatch.setattr(can.interface, "Bus", forbid_can)
     sdk = Mock()
     monkeypatch.setattr(arm_node, "create_arm", lambda **kwargs: sdk)
+    monkeypatch.setattr(arm_node.ArmNode, "_watch_snapshots", lambda self: None)
     monkeypatch.setattr(arm_node.time, "sleep", lambda duration: None)
-    rclpy.init(
-        args=["--ros-args", "-p", "auto_enable:=false", "-p", "filter_window:=3"]
-    )
+    rclpy.init(args=["--ros-args", "-p", "filter_window:=3"])
     node = arm_node.ArmNode()
+    sdk.reset_mock()  # Command assertions begin after startup polling is configured.
     node.enabled = True
     node.test_time = 10.0
     node.wait_for_tasks = lambda: wait_for_tasks(node)
@@ -277,7 +277,7 @@ def test_stop_cancels_home_after_speed_configuration_before_motion(node):
     node.arm.set_angles.reset_mock()
     command(node, 0.8)
     node.arm.set_angles.assert_not_called()
-    assert node._halted and not node.enabled
+    assert not node.enabled and node._pending_command is None
 
 
 def test_timeout_between_timer_ticks_starts_fresh_filter_at_slow_speed(node):

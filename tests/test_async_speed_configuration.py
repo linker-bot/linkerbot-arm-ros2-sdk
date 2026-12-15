@@ -23,7 +23,7 @@ from linkerbot_arm import ArmFeedback, JointFeedback
 
 
 @pytest.fixture
-def setup(monkeypatch):
+def setup(monkeypatch, snapshot_for):
     import can
 
     def forbidden(*args, **kwargs):
@@ -50,14 +50,19 @@ def setup(monkeypatch):
             (JointFeedback(0, 0, 0, received, received, received),) * 7, True
         )
 
-    sdk.get_feedback.side_effect = feedback
+    sdk.read_feedback_health.side_effect = feedback
+    sdk.get_snapshot.side_effect = lambda: snapshot_for(feedback())
+
+    def wait_for_snapshot(previous, timeout):
+        threading.Event().wait(min(timeout, 0.01))
+        return sdk.get_snapshot()
+
+    sdk.wait_for_snapshot = wait_for_snapshot
     sdk.disable.side_effect = stopped.set
     sdk.emergency_stop.side_effect = stopped.set
     monkeypatch.setattr(arm_node, "create_arm", lambda **kwargs: sdk)
     monkeypatch.setattr(arm_node.time, "sleep", lambda duration: None)
-    rclpy.init(
-        args=["--ros-args", "-p", "auto_enable:=false", "-p", "filter_window:=3"]
-    )
+    rclpy.init(args=["--ros-args", "-p", "filter_window:=3"])
     node = arm_node.ArmNode()
     node.enabled = True
     node.test_time = 10.0
@@ -134,7 +139,7 @@ def start_blocked(setup, phase):
     assert setup.speed_threads[0] is not threading.current_thread()
 
 
-@pytest.mark.parametrize("invalid", ["names", "length", "nonfinite"])
+@pytest.mark.parametrize("invalid", ["length", "nonfinite"])
 def test_receipt_wait_keeps_executor_alive_and_only_latest_valid_target(setup, invalid):
     node, sdk, executor = setup.node, setup.sdk, setup.executor
     start_blocked(setup, "first")
@@ -183,7 +188,8 @@ def test_stop_runs_during_speed_wait_and_late_receipt_cannot_resume(
     future = client.call_async(Trigger.Request())
     spin_until(executor, setup.stopped.is_set)
     assert not setup.release.is_set()
-    assert node._halted and node._pending_command is None
+    assert node._halted == (stop_name == "emergency_stop")
+    assert node._pending_command is None
     sdk.set_angles.assert_not_called()
     count = node.state_pub.publish.call_count
     spin_until(executor, lambda: node.state_pub.publish.call_count >= count + 2)
@@ -310,7 +316,7 @@ def test_new_target_supersedes_pending_at_speed_worker_completion(
     assert node._filter_buffers == [history] * 7
 
 
-@pytest.mark.parametrize("rejection", ["names", "length", "nonfinite", "sdk"])
+@pytest.mark.parametrize("rejection", ["length", "nonfinite", "sdk"])
 def test_rejected_new_target_preserves_pending_at_speed_worker_completion(
     setup, hold_speed_finalization, wait_for_tasks, rejection
 ):
@@ -374,5 +380,6 @@ def test_stop_clears_pending_at_speed_worker_completion(
     node._cmd_callback(message(0.6))
     node._control_loop()
     sdk.set_angles.assert_called_once_with([0.2] * 7)
-    assert node._halted and node._pending_command is None
+    assert node._halted is not disable
+    assert node._pending_command is None
     assert node._filter_buffers == [[]] * 7

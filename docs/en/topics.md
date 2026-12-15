@@ -29,11 +29,11 @@ ros2 topic pub --rate 100 /left_arm_joint_control sensor_msgs/msg/JointState \
   '{name: ["61", "62", "63", "64", "65", "66", "67"], position: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}'
 ```
 
-Named messages may use any joint order, but `name` must contain exactly the seven names for this side, without duplicates. Each position corresponds to its name; the node reorders them to J1 through J7. `name: []` retains compatibility mode and uses the fixed order above.
+Input retains the legacy fixed order: the seven `position` values always mean J1 through J7. The node ignores `name` and does not validate or reorder by names. Existing callers need no additional fields.
 
-Incorrect lengths, unknown/duplicate/missing names, NaN/Inf, or non-finite filter results reject the entire message without changing filter history or accepted-command timing. Targets remain subject to SDK validation. Topic publication provides no per-target service receipt; inspect node logs and actual feedback to verify the result.
+Incorrect lengths, NaN/Inf, or non-finite filter results reject the entire message without changing filter history or accepted-command timing. Targets remain subject to SDK validation. Topic publication provides no per-target service receipt; inspect node logs and actual feedback to verify the result.
 
-Control uses only `name` and `position`. `header.stamp`, `velocity`, and `effort` do not schedule targets or configure speed. Messages carry no trajectory timing and do not replace trajectory planning or collision checking.
+Control uses only fixed-order `position`. `header.stamp`, `velocity`, and `effort` do not schedule targets or configure speed. Messages carry no trajectory timing and do not replace trajectory planning or collision checking.
 
 <a id="speed-management"></a>
 
@@ -54,6 +54,6 @@ ros2 topic echo /left_arm_joint_state --once
 ros2 topic hz /left_arm_joint_state
 ```
 
-`publish_rate` specifies the publication timer, not the motor feedback sampling rate. Repeated caches may publish the same timestamp; invalid or stale feedback pauses publication. Data collection and closed-loop control should check freshness. See [Feedback Validity](feedback.md).
+SDK 按 `joint_state_hz` 轮询。每次产生完整且新鲜的七轴快照就唤醒发布，同一份只发布一次，无新快照就跳过。H75 的电流保留在 SDK 中，ROS `effort` 留空。
 
 [Back to overview](environment_setup.md)

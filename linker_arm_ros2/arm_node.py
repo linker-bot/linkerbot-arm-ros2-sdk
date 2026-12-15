@@ -1,25 +1,19 @@
 #!/usr/bin/env python3
-"""ROS2 communication node with cancellable lifecycle tasks.
-
-SDK construction and middleware setup finish before auto-enable/home starts.
-Lifecycle services and speed configuration use workers without occupying the
-ROS executor; state publication continues while a normal task runs. A separate stop task
-cancels home, and streaming stays gated until an explicit successful home or
-enable. Shutdown cancels workers, attempts disable, then releases SDK resources.
-
-The 0.1/0.2/0.5 second waits retain existing command-drain allowances; they are
-not hardware acknowledgements. Physical stop timing remains SDK/backend-specific.
-"""
+"""ROS 2 bridge with feedback-driven publication and explicit lifecycle services."""
 
 from __future__ import annotations
 
+import gc
 import math
+import os
 import struct
 import threading
 import time
 
 import rclpy
+from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import JointState
@@ -31,6 +25,7 @@ from linker_arm_ros2.feedback_clock import FeedbackClock
 from linker_arm_ros2.lifecycle_tasks import LifecycleTasks, TaskCancelled
 
 NUM_JOINTS = 7
+_CONTROL_MAINTENANCE_PERIOD_S = 0.01
 _MOTOR_IDS = {
     "left": list(range(61, 68)),
     "right": list(range(51, 58)),
@@ -45,9 +40,19 @@ class ArmNode(Node):
         self.enabled = False
         self._may_be_enabled = False
         self._halted = False
+        self._feedback_fault = None
+        self._last_published_snapshot = None
+        self._feedback_fault_lock = threading.Lock()
+        self._feedback_fault_generation = 0
+        self._feedback_fault_future = None
         self._connection_closed = False
         self._destroyed = False
         self._command_lock = threading.RLock()
+        self._polling_lock = threading.Lock()
+        self._snapshot_stop = threading.Event()
+        self._snapshot_thread = None
+        self._command_subscription_epoch = 0
+        self.cmd_sub = None
         self._tasks = LifecycleTasks()
         self._service_group = ReentrantCallbackGroup()
         try:
@@ -66,11 +71,11 @@ class ArmNode(Node):
         self.declare_parameter("arm_type", "a7")
         self.declare_parameter("side", "left")
         self.declare_parameter("can_interface", "can0")
-        self.declare_parameter("publish_rate", 100.0)
+        self.declare_parameter(
+            "joint_state_hz", 100.0, ParameterDescriptor(dynamic_typing=True)
+        )
         self.declare_parameter("feedback_timeout", 0.5)
         self.declare_parameter("cmd_timeout", 3.0)
-        self.declare_parameter("auto_enable", True)
-        self.declare_parameter("calibrate_zero_on_startup", False)
         self.declare_parameter("world_frame", "urdf")
         self.declare_parameter("tcp_offset", [0.0, 0.0, 0.0])
         self.declare_parameter("slow_max_velocity", 0.5)
@@ -82,17 +87,13 @@ class ArmNode(Node):
         self.arm_type = self.get_parameter("arm_type").value
         self.side = self.get_parameter("side").value
         self.can_interface = self.get_parameter("can_interface").value
-        self.publish_rate = self.get_parameter("publish_rate").value
+        self.joint_state_hz = self.get_parameter("joint_state_hz").value
         self.feedback_timeout = float(self.get_parameter("feedback_timeout").value)
         if not math.isfinite(self.feedback_timeout) or self.feedback_timeout <= 0:
             raise ValueError("feedback_timeout must be finite and positive")
         self._feedback_clock = FeedbackClock(self.feedback_timeout)
         self._feedback_problem = None
         self.cmd_timeout = self.get_parameter("cmd_timeout").value
-        self.auto_enable = self.get_parameter("auto_enable").value
-        self.calibrate_zero_on_startup = self.get_parameter(
-            "calibrate_zero_on_startup"
-        ).value
         self.world_frame = self.get_parameter("world_frame").value
         self.tcp_offset = self.get_parameter("tcp_offset").value
         self.slow_max_velocity = self.get_parameter("slow_max_velocity").value
@@ -137,12 +138,18 @@ class ArmNode(Node):
         control_topic = f"{self.side}_arm_joint_control"
 
         self.state_pub = self.create_publisher(JointState, state_topic, 10)
-        self.cmd_sub = self.create_subscription(
-            JointState, control_topic, self._cmd_callback, 10
-        )
+        self._command_topic = control_topic
+        self._open_command_subscription()
+        self._snapshot_guard = self.create_guard_condition(self._publish_state)
+        self._observe_feedback_clock()
 
-        # ── Timer ──────────────────────────────────────────────────
-        self.create_timer(1.0 / self.publish_rate, self._control_loop)
+        # Control maintenance and loss detection do not drive publication.
+        self.create_timer(_CONTROL_MAINTENANCE_PERIOD_S, self._control_loop)
+        self.create_timer(
+            min(0.1, self.feedback_timeout),
+            self._check_feedback_health,
+            clock=Clock(clock_type=ClockType.STEADY_TIME),
+        )
 
         # ── Services ───────────────────────────────────────────────
         self.create_service(
@@ -161,6 +168,9 @@ class ArmNode(Node):
             callback_group=self._service_group,
         )
         self.create_service(
+            Trigger, "~/resume", self._srv_resume, callback_group=self._service_group
+        )
+        self.create_service(
             Trigger,
             "~/reset_error",
             self._srv_reset_error,
@@ -174,9 +184,109 @@ class ArmNode(Node):
         )
 
         self.get_logger().info(f"ArmNode ready: pub={state_topic}, sub={control_topic}")
-        # Services and state publishing exist before any enable/home task starts.
-        if self.auto_enable or self.calibrate_zero_on_startup:
-            self._tasks.submit(self._startup)
+        self.arm.set_feedback_rate(self.joint_state_hz)
+        self.add_on_set_parameters_callback(self._set_live_parameters)
+        self._snapshot_thread = threading.Thread(
+            target=self._watch_snapshots, name=f"{self.get_name()}-snapshots"
+        )
+        self._snapshot_thread.start()
+
+    def _validate_joint_state_hz(self, rate):
+        maximum = 400 if self.arm_type.lower() == "a7lite" else 500
+        try:
+            valid = (
+                not isinstance(rate, bool)
+                and isinstance(rate, (int, float))
+                and math.isfinite(rate)
+                and 0 < rate <= maximum
+                and math.isfinite(1.0 / rate)
+                and 1e9 / rate <= 2**63 - 1
+            )
+        except (TypeError, OverflowError):
+            valid = False
+        if not valid:
+            raise ValueError(
+                f"joint_state_hz must be a supported positive rate up to {maximum} Hz"
+            )
+
+    def _set_live_parameters(self, parameters):
+        updates = [p for p in parameters if p.name == "joint_state_hz"]
+        if not updates:
+            return SetParametersResult(successful=True)
+        rate = updates[-1].value
+        try:
+            self._validate_joint_state_hz(rate)
+            with self._polling_lock:
+                if self._destroyed or self._connection_closed:
+                    raise RuntimeError("SDK connection is closed")
+                previous = self.joint_state_hz
+                if rate != previous:
+                    try:
+                        self.arm.set_feedback_rate(rate)
+                    except Exception:
+                        # The SDK may have stopped the old schedule before the
+                        # replacement failed. Keep the reported value and retry it.
+                        try:
+                            self.arm.set_feedback_rate(previous)
+                        except Exception as error:
+                            self.get_logger().error(
+                                f"Restoring SDK polling failed: {error}"
+                            )
+                        raise
+                    self.joint_state_hz = rate
+        except Exception as error:
+            return SetParametersResult(successful=False, reason=str(error))
+        return SetParametersResult(successful=True)
+
+    def _watch_snapshots(self):
+        try:
+            previous = self.arm.get_snapshot()
+            self._snapshot_guard.trigger()
+            while not self._snapshot_stop.is_set():
+                snapshot = self.arm.wait_for_snapshot(previous, 0.05)
+                if self._snapshot_stop.is_set():
+                    return
+                if self._snapshot_revision(snapshot) != self._snapshot_revision(
+                    previous
+                ):
+                    self._snapshot_guard.trigger()
+                    previous = snapshot
+                if not snapshot.connected:
+                    self._snapshot_guard.trigger()
+                    return
+        except Exception as error:
+            if not self._snapshot_stop.is_set():
+                self.get_logger().error(f"Joint snapshot waiter failed: {error}")
+
+    @staticmethod
+    def _snapshot_revision(snapshot):
+        return snapshot.connection_generation, snapshot.snapshot_sequence
+
+    def _observe_feedback_clock(self):
+        clock = self.get_clock()
+        ros_now = clock.now()
+        now = time.monotonic()
+        self._feedback_clock.observe(now, ros_now.nanoseconds, clock.ros_time_is_active)
+        return now, ros_now
+
+    def _open_command_subscription(self):
+        if self.cmd_sub is None:
+            epoch = self._command_subscription_epoch
+
+            def command(msg):
+                if epoch == self._command_subscription_epoch:
+                    self._cmd_callback(msg, epoch=epoch)
+
+            # A new volatile reader cannot replay the previous reader's queue.
+            self.cmd_sub = self.create_subscription(
+                JointState, self._command_topic, command, 1
+            )
+
+    def _discard_command_subscription(self):
+        self._command_subscription_epoch += 1
+        if self.cmd_sub is not None:
+            self.destroy_subscription(self.cmd_sub)
+            self.cmd_sub = None
 
     def _validate_parameters(self):
         """Reject unusable configuration before constructing the hardware SDK."""
@@ -186,18 +296,13 @@ class ArmNode(Node):
             "a7",
             "a7lite",
             "p7",
+            "h75",
         ):
-            raise ValueError("arm_type must be a7, a7lite or p7")
+            raise ValueError("arm_type must be a7, a7lite, p7 or h75")
         if self.world_frame not in ("urdf", "maestro"):
             raise ValueError("world_frame must be 'urdf' or 'maestro'")
         if not isinstance(self.can_interface, str) or not self.can_interface.strip():
             raise ValueError("can_interface must be a non-empty interface name")
-        if not isinstance(self.auto_enable, bool) or not isinstance(
-            self.calibrate_zero_on_startup, bool
-        ):
-            raise ValueError(
-                "auto_enable and calibrate_zero_on_startup must be booleans"
-            )
         if (
             isinstance(self.filter_window, bool)
             or not isinstance(self.filter_window, int)
@@ -218,16 +323,12 @@ class ArmNode(Node):
                 raise ValueError(f"{name} must be a finite number")
             return value
 
-        rate = finite("publish_rate", self.publish_rate)
-        if rate <= 0 or not 1 <= 1e9 / rate <= 2**63 - 1:
-            raise ValueError(
-                "publish_rate must produce a positive representable ROS timer period"
-            )
+        self._validate_joint_state_hz(self.joint_state_hz)
         if finite("cmd_timeout", self.cmd_timeout) <= 0:
             raise ValueError("cmd_timeout must be positive")
         if finite("startup_delay", self.startup_delay) < 0:
             raise ValueError("startup_delay must be non-negative")
-        # Every enable/home needs positive speed for a nonzero return distance.
+        # Homing needs positive speed for a nonzero return distance.
         if not 0 < finite("slow_max_velocity", self.slow_max_velocity) <= 50:
             raise ValueError("slow_max_velocity must be in (0, 50] rad/s")
         if not 0 <= finite("normal_max_velocity", self.normal_max_velocity) <= 50:
@@ -254,10 +355,13 @@ class ArmNode(Node):
     # ================================================================
 
     def _control_loop(self):
-        self._publish_state()
         if self._command_lock.acquire(blocking=False):
             try:
-                if not self._tasks.busy and not self._halted:
+                if (
+                    not self._tasks.busy
+                    and not self._halted
+                    and self._feedback_fault is None
+                ):
                     if self.enabled:
                         if self._pending_command is not None:
                             self._accept_pending_command()
@@ -267,33 +371,33 @@ class ArmNode(Node):
                 self._command_lock.release()
 
     def _publish_state(self):
-        if self._connection_closed:
+        if self._destroyed or self._connection_closed:
             return
         try:
-            # Read the immutable snapshot before the clocks so freshly received
-            # fields cannot appear to come from the future due to read ordering.
-            feedback = self.arm.get_feedback()
-            clock = self.get_clock()
-            ros_now = clock.now()
-            now = time.monotonic()
-            self._feedback_clock.observe(
-                now, ros_now.nanoseconds, clock.ros_time_is_active
-            )
-            if not feedback.connected:
-                self._report_feedback_problem("SDK closed or CAN connection failed")
-                return
-            if len(feedback.joints) != NUM_JOINTS or not feedback.is_fresh(
-                self.feedback_timeout, now=now
-            ):
+            # Read the snapshot before the clocks so its receipt cannot
+            # appear newer than the host time used for freshness checks.
+            snapshot = self.arm.get_snapshot()
+            now, ros_now = self._observe_feedback_clock()
+            if not snapshot.connected:
                 self._report_feedback_problem(
-                    f"missing, non-finite or stale joint feedback (limit {self.feedback_timeout:g}s)"
+                    "SDK closed or CAN connection failed", fault=True
                 )
                 return
-            stamp_ns = self._feedback_clock.stamp_ns(feedback.oldest_received_at)
+            if not snapshot.is_fresh(self.feedback_timeout, now=now):
+                if self._check_feedback_health():
+                    self._report_feedback_problem(
+                        "waiting for a complete joint snapshot"
+                    )
+                return
+
+            revision = self._snapshot_revision(snapshot)
+            stamp_ns = self._feedback_clock.stamp_ns(snapshot.captured_at)
             if stamp_ns is None:
                 self._report_feedback_problem(
                     "waiting for feedback in the current ROS clock epoch"
                 )
+                return
+            if revision == self._last_published_snapshot:
                 return
             msg = JointState()
             msg.header.stamp = Time(
@@ -302,26 +406,101 @@ class ArmNode(Node):
             msg.name = self.joint_names
             # Humble's generated float64 setters reject integer-valued numbers.
             # Freshness validation above still rejects non-finite snapshots.
-            msg.position = [float(joint.angle) for joint in feedback.joints]
-            msg.velocity = [float(joint.velocity) for joint in feedback.joints]
-            msg.effort = [float(joint.torque) for joint in feedback.joints]
+            msg.position = [float(value) for value in snapshot.angles]
+            msg.velocity = [float(value) for value in snapshot.measured_speeds]
+            msg.effort = [float(value) for value in (snapshot.torques or ())]
         except Exception as error:
-            self._report_feedback_problem(f"failed to read feedback: {error}")
+            self._report_feedback_problem(
+                f"failed to read feedback: {error}", fault=True
+            )
             return
         if self._connection_closed:
             return
         self.state_pub.publish(msg)
+        self._last_published_snapshot = revision
         if self._feedback_problem is not None:
             self.get_logger().info(
                 "Fresh joint feedback available; state publication resumed"
             )
             self._feedback_problem = None
 
-    def _report_feedback_problem(self, problem):
-        # Log transitions only: a frozen ROS clock must not defeat throttling.
-        if problem != self._feedback_problem:
-            self.get_logger().warn(f"Joint state publication paused: {problem}")
-            self._feedback_problem = problem
+    def _check_feedback_health(self):
+        # A paused ROS simulation clock must not pause communication monitoring.
+        if self._destroyed or self._connection_closed:
+            return False
+        try:
+            feedback = self.arm.read_feedback_health()
+            now, _ = self._observe_feedback_clock()
+            if not feedback.connected:
+                self._report_feedback_problem(
+                    "SDK closed or CAN connection failed", fault=True
+                )
+            elif len(feedback.joints) != NUM_JOINTS or not feedback.is_fresh(
+                self.feedback_timeout, now=now
+            ):
+                self._report_feedback_problem(
+                    self._feedback_details(feedback, now), fault=True
+                )
+            else:
+                return True
+        except Exception as error:
+            self._report_feedback_problem(
+                f"failed to read feedback: {error}", fault=True
+            )
+        return False
+
+    def _feedback_details(self, feedback, now):
+        failures = []
+        if len(feedback.joints) != NUM_JOINTS:
+            failures.append(f"expected 7 joints, got {len(feedback.joints)}")
+        fields = getattr(feedback, "measured_fields", ("angle", "velocity", "torque"))
+        for name, joint in zip(self.joint_names, feedback.joints):
+            for field in fields:
+                value = getattr(joint, field)
+                received = getattr(joint, field + "_received_at")
+                if received is None or not math.isfinite(received):
+                    failures.append(f"joint={name} field={field} missing")
+                elif not math.isfinite(value):
+                    failures.append(f"joint={name} field={field} non-finite")
+                elif not 0 <= now - received <= self.feedback_timeout:
+                    failures.append(
+                        f"joint={name} field={field} stale age={now - received:.6f}s"
+                    )
+        return f"CAN={self.can_interface} feedback invalid: " + "; ".join(failures)
+
+    def _report_feedback_problem(self, problem, *, fault=False):
+        # An unpowered arm can be observed, but cannot have motion to cancel.
+        fault = fault and (self.enabled or self._may_be_enabled)
+        with self._feedback_fault_lock:
+            if fault:
+                self._feedback_fault_generation += 1
+            if fault and self._feedback_fault is not None:
+                return
+            if problem != self._feedback_problem:
+                logger = self.get_logger()
+                if fault:
+                    logger.error(f"Joint feedback fault: {problem}")
+                else:
+                    logger.warn(f"Joint state publication paused: {problem}")
+                self._feedback_problem = problem
+            if fault:
+                # Do not block the executor on a CAN stop or a busy command lock.
+                # Latch immediately; a separate stop worker cancels any active task.
+                self._halted = True
+                if self._feedback_fault is None:
+                    self._feedback_fault = problem
+                if self._feedback_fault_future is None:
+                    self._feedback_fault_future = self._tasks.submit(
+                        lambda cancel: self._stop(cancel, disable=False), stop=True
+                    )
+                    self._feedback_fault_future.add_done_callback(
+                        self._feedback_stop_done
+                    )
+
+    def _feedback_stop_done(self, future):
+        success, message = future.result()
+        if not success:
+            self.get_logger().error(f"Feedback fault stop unconfirmed: {message}")
 
     def _set_speed_mode(self, *, normal, raise_on_error=False, cancel=None):
         velocity = self.normal_max_velocity if normal else self.slow_max_velocity
@@ -425,12 +604,17 @@ class ArmNode(Node):
     # 指令回调
     # ================================================================
 
-    def _cmd_callback(self, msg: JointState):
+    def _cmd_callback(self, msg: JointState, *, epoch=None):
         # Never wait behind a lifecycle SDK call on the ROS executor thread.
         if not self._command_lock.acquire(blocking=False):
             return
         try:
-            if self._halted or self._connection_closed:
+            if (
+                (epoch is not None and epoch != self._command_subscription_epoch)
+                or self._halted
+                or self._connection_closed
+                or self._feedback_fault is not None
+            ):
                 return
             if self._tasks.configuring_speed:
                 positions = self._command_positions(msg)
@@ -470,21 +654,7 @@ class ArmNode(Node):
             )
             return
 
-        names = list(msg.name)
-        if names:
-            if (
-                len(names) != NUM_JOINTS
-                or len(set(names)) != NUM_JOINTS
-                or set(names) != set(self.joint_names)
-            ):
-                self.get_logger().error(
-                    f"Joint names must contain each configured CAN ID exactly once: {self.joint_names}",
-                    throttle_duration_sec=1.0,
-                )
-                return
-            by_name = dict(zip(names, positions))
-            positions = [by_name[name] for name in self.joint_names]
-
+        # Legacy ROS contract: name is ignored; positions follow fixed axis order.
         for index, position in enumerate(positions, 1):
             if not math.isfinite(position):
                 self.get_logger().error(
@@ -607,34 +777,29 @@ class ArmNode(Node):
     def _home(self, cancel):
         with self._command_lock:
             self._check_task(cancel)
-            # A failed home speed write can leave only some joints at slow
-            # speed. Reuse streaming's recovery gate and preserve the SDK error
-            # for the lifecycle service instead of resuming the old stream.
+            if not self.enabled or self._halted or self._feedback_fault is not None:
+                raise RuntimeError(
+                    "Home requires an enabled arm without a software stop"
+                )
             self._set_speed_mode(normal=False, raise_on_error=True)
         self._check_task(cancel)
-        # SDK cancellation guards admission even if stop arrives just before
-        # home enters the SDK, and cancels P7's host-streamed waypoints.
         self.arm.home_cancellable(cancel)
         with self._command_lock:
             self._check_task(cancel)
             self._reset_command_state()
-            self._halted = False
         return f"{self.side} arm homed"
 
     def _enable(self, cancel):
-        self._task_call(cancel, self.arm.disable)
-        self.enabled = False
-        self._pause(cancel, 0.1)
         with self._command_lock:
             self._check_task(cancel)
-            # enable can fail after sending only some joints' frames.
+            if self.enabled:
+                return f"{self.side} arm already enabled"
+            # Track partial enable so an error still triggers driver cleanup.
             self._may_be_enabled = True
             self.arm.enable()
             self.enabled = True
-        self._pause(cancel, 0.2)
-        self._task_call(cancel, self._apply_position_kps)
-        self._home(cancel)
-        return f"{self.side} arm enabled and homed"
+            self._apply_position_kps()
+        return f"{self.side} arm enabled"
 
     def _calibrate(self, cancel):
         if self.enabled or self._may_be_enabled:
@@ -642,23 +807,6 @@ class ArmNode(Node):
         self._task_call(cancel, self.arm.calibrate_zero)
         self._pause(cancel, 2.0)
         return f"{self.side} arm zero calibrated"
-
-    def _startup(self, cancel):
-        try:
-            if self.calibrate_zero_on_startup:
-                self._calibrate(cancel)
-            if self.auto_enable:
-                self._enable(cancel)
-            self.get_logger().info("Startup completed")
-            return "Startup completed"
-        except BaseException as error:
-            if not cancel.is_set():
-                self.get_logger().error(f"Startup failed: {error}")
-                try:
-                    self._close_connection()
-                except BaseException:
-                    pass  # _close_connection logged the secondary error; preserve cause.
-            raise
 
     async def _service_task(self, response, operation, *, stop=False):
         success, message = await self._tasks.submit(operation, stop=stop)
@@ -670,6 +818,20 @@ class ArmNode(Node):
 
     async def _srv_enable(self, request, response):
         def enable(cancel):
+            if self._feedback_fault is not None:
+                if self.enabled or self._may_be_enabled:
+                    raise RuntimeError(
+                        "Feedback fault is latched; recover feedback and resume first"
+                    )
+                feedback = self.arm.read_feedback_health()
+                if len(feedback.joints) != NUM_JOINTS or not feedback.is_fresh(
+                    self.feedback_timeout
+                ):
+                    raise RuntimeError(
+                        "Enabling after a feedback fault requires fresh complete feedback"
+                    )
+                # Explicit re-enable prepares a measured hold. Preserve the
+                # ROS and SDK stop latches until a separate resume succeeds.
             try:
                 return self._enable(cancel)
             except BaseException:
@@ -693,14 +855,22 @@ class ArmNode(Node):
     def _stop(self, cancel, *, disable):
         with self._command_lock:
             self._check_task(cancel)
-            self._halted = True
+            self._discard_command_subscription()
             self._reset_command_state()
             if disable:
-                self.arm.disable()
+                try:
+                    self.arm.disable()
+                except BaseException:
+                    self._halted = True
+                    raise
                 self.enabled = False
                 self._may_be_enabled = False
+                if not self._halted:
+                    self._open_command_subscription()
             else:
-                self.arm.emergency_stop()
+                self._halted = True
+                if self.enabled or self._may_be_enabled:
+                    self.arm.emergency_stop()
         return f"{self.side} arm {'disabled' if disable else 'emergency stopped'}"
 
     async def _srv_disable(self, request, response):
@@ -712,6 +882,48 @@ class ArmNode(Node):
         return await self._service_task(
             response, lambda cancel: self._stop(cancel, disable=False), stop=True
         )
+
+    async def _srv_resume(self, request, response):
+        def resume(cancel):
+            with self._command_lock:
+                self._check_task(cancel)
+                if not self.enabled:
+                    raise RuntimeError(
+                        "Arm is not enabled; resume does not enable motors"
+                    )
+                feedback = self.arm.read_feedback_health()
+                if len(feedback.joints) != NUM_JOINTS or not feedback.is_fresh(
+                    self.feedback_timeout
+                ):
+                    raise RuntimeError("Resume requires fresh complete feedback")
+                with self._feedback_fault_lock:
+                    generation = self._feedback_fault_generation
+                self.arm.resume()
+                self._check_task(cancel)
+                feedback = self.arm.read_feedback_health()
+                with self._feedback_fault_lock:
+                    failed = (
+                        generation != self._feedback_fault_generation
+                        or len(feedback.joints) != NUM_JOINTS
+                        or not feedback.is_fresh(self.feedback_timeout)
+                    )
+                    if failed:
+                        self._halted = True
+                    else:
+                        self._reset_command_state()
+                        self._feedback_fault = None
+                        self._feedback_fault_future = None
+                        self._halted = False
+                if not failed:
+                    self._open_command_subscription()
+                if failed:
+                    self.arm.emergency_stop()
+                    raise RuntimeError(
+                        "Feedback changed during resume; stop remains latched"
+                    )
+            return f"{self.side} arm resumed; waiting for a new target"
+
+        return await self._service_task(response, resume)
 
     async def _srv_reset_error(self, request, response):
         def reset(cancel):
@@ -728,6 +940,7 @@ class ArmNode(Node):
             if self.arm is None or self._connection_closed:
                 return
             self._halted = True
+            self._snapshot_stop.set()
             try:
                 if self.enabled or self._may_be_enabled:
                     self.arm.disable()
@@ -737,17 +950,26 @@ class ArmNode(Node):
             except BaseException as error:
                 self.get_logger().error(f"Disable during cleanup failed: {error}")
             try:
-                self.arm.close()
+                with self._polling_lock:
+                    self.arm.close()
+                    self._connection_closed = True
             except BaseException as error:
                 self.get_logger().error(f"SDK close failed; cleanup can retry: {error}")
                 raise
-            self._connection_closed = True
 
     def destroy_node(self):
         if self._destroyed:
             self._close_connection()
             return
         self._destroyed = True
+        self._snapshot_stop.set()
+        if (
+            self._snapshot_thread is not None
+            and self._snapshot_thread.ident is not None
+        ):
+            self._snapshot_thread.join(timeout=1.0)
+            if self._snapshot_thread.is_alive():
+                self.get_logger().error("Joint snapshot waiter did not stop")
         tasks = self._tasks.cancel_for_shutdown()
         try:
             # Cancel the SDK motion wait/stream before joining the lifecycle task.
@@ -772,8 +994,18 @@ class ArmNode(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = None
+    frozen_here = False
     try:
         node = ArmNode()
+        if (
+            os.environ.get("LINKERBOT_ARM_FREEZE_GC") == "1"
+            and gc.get_freeze_count() == 0
+        ):
+            # Explicit standalone-process policy. SDK imports and embedded
+            # ArmNode users never change the application's collector settings.
+            gc.collect()
+            gc.freeze()
+            frozen_here = True
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
@@ -784,6 +1016,8 @@ def main(args=None):
         finally:
             if rclpy.ok():
                 rclpy.shutdown()
+            if frozen_here:
+                gc.unfreeze()
 
 
 if __name__ == "__main__":

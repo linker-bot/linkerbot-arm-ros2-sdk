@@ -45,3 +45,32 @@ def hold_speed_finalization(monkeypatch):
         yield hold
     finally:
         release.set()
+
+
+@pytest.fixture
+def snapshot_for():
+    """Build a complete snapshot for node tests using synthetic feedback."""
+    from linkerbot_arm import ArmSnapshot
+
+    def make(feedback):
+        if not feedback.connected:
+            return ArmSnapshot(0, 1, connected=False)
+        oldest = feedback.oldest_received_at
+        if (
+            oldest is None
+            or len(feedback.joints) != 7
+            or not feedback.is_fresh(86400, now=time.monotonic())
+        ):
+            return ArmSnapshot(0, 1)
+        h75 = feedback.measured_fields[2] == "current"
+        return ArmSnapshot(
+            round(oldest * 1e9),
+            1,
+            oldest,
+            tuple(joint.angle for joint in feedback.joints),
+            tuple(joint.velocity for joint in feedback.joints),
+            torques=None if h75 else tuple(joint.torque for joint in feedback.joints),
+            currents=tuple(joint.current for joint in feedback.joints) if h75 else None,
+        )
+
+    return make

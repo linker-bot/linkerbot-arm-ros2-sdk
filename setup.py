@@ -16,7 +16,7 @@ setup(
         (os.path.join("share", package_name, "launch"), glob("launch/*.launch.py")),
         (os.path.join("share", package_name, "config"), glob("config/*.yaml")),
     ],
-    install_requires=["setuptools", "linkerbot-arm>=0.6.0,<0.7.0"],
+    install_requires=["setuptools", "linkerbot-arm>=1.0.0,<2.0.0"],
     extras_require={"test": ["pytest", "pytest-timeout", "PyYAML"]},
     python_requires=">=3.10",
     zip_safe=True,

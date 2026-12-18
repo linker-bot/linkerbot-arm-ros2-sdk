@@ -14,6 +14,12 @@ The [Developer User Manual](docs/en/environment_setup.md) covers configuration, 
 
 The ROS 2 Python module is `linker_arm_ros2`. Install the paired [SDK versions](requirements/source-versions.txt): Arm 1.0.1 and Transport 1.0.1. Start the node for feedback, and use separate `enable` and `home` services when needed.
 
+## P7 Control and Feedback
+
+The P7 control topic accepts seven joint positions (`JointState.position`) and ignores `velocity` and `effort`.
+On the state topic, `JointState.effort` reports joint torque from the drives in N·m.
+The ROS 2 interface does not accept joint torque or end-effector force commands.
+
 ## Development and Validation
 
 Humble/Jazzy share the node, launch files, and configuration. See [Testing and Docker Validation](docs/en/testing.md) for checks. Tests without hardware do not validate physical motion, stopping, or calibration.

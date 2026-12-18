@@ -14,6 +14,12 @@
 
 ROS 2 的 Python 模块为 `linker_arm_ros2`。按[依赖清单](requirements/source-versions.txt)安装 Arm 1.0.1 和 Transport 1.0.1。节点启动只连接并轮询；按需调用独立的 `enable` 和 `home` 服务。
 
+## P7 控制与反馈
+
+P7 的控制话题只接收七轴位置目标（`JointState.position`），忽略 `velocity` 和 `effort`。
+状态话题的 `JointState.effort` 是驱动器回报的关节力矩（N·m），仅用于反馈。
+ROS 2 接口不接收关节力矩或末端力控指令。
+
 ## 开发与验证
 
 Humble/Jazzy 共用节点、launch 和配置。开发者检查入口见[测试与 Docker 验证](docs/testing.md)；无硬件测试不代表实机运动、停止或标定效果已验证。

@@ -51,7 +51,7 @@ ros2 topic list
 ros2 topic info /left_arm_joint_state --verbose
 ```
 
-确认侧别、namespace、ROS domain 和 QoS。查看节点的 `Joint state publication paused` 日志，可能是字段未齐、过期、CAN 故障或时钟周期尚未建立；重复缓存不会变成新数据。恢复说明见[反馈有效性](feedback.md)。
+确认侧别、namespace、ROS domain 和 QoS。查看节点的 `Joint state publication paused` 日志，可能是字段未齐、过期或 CAN 故障；重复缓存不会变成新数据。恢复说明见[反馈有效性](feedback.md)。
 
 ## 控制目标不生效
 

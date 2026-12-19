@@ -15,13 +15,11 @@ from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
-from rclpy.time import Time
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
 from linker_arm_ros2.arm_factory import create_arm
 from linker_arm_ros2.arm_protocol import ArmProtocol, EnableRollbackUnconfirmed
-from linker_arm_ros2.feedback_clock import FeedbackClock
 from linker_arm_ros2.lifecycle_tasks import LifecycleTasks, TaskCancelled
 
 NUM_JOINTS = 7
@@ -91,7 +89,6 @@ class ArmNode(Node):
         self.feedback_timeout = float(self.get_parameter("feedback_timeout").value)
         if not math.isfinite(self.feedback_timeout) or self.feedback_timeout <= 0:
             raise ValueError("feedback_timeout must be finite and positive")
-        self._feedback_clock = FeedbackClock(self.feedback_timeout)
         self._feedback_problem = None
         self.cmd_timeout = self.get_parameter("cmd_timeout").value
         self.world_frame = self.get_parameter("world_frame").value
@@ -141,7 +138,6 @@ class ArmNode(Node):
         self._command_topic = control_topic
         self._open_command_subscription()
         self._snapshot_guard = self.create_guard_condition(self._publish_state)
-        self._observe_feedback_clock()
 
         # Control maintenance and loss detection do not drive publication.
         self.create_timer(_CONTROL_MAINTENANCE_PERIOD_S, self._control_loop)
@@ -262,13 +258,6 @@ class ArmNode(Node):
     def _snapshot_revision(snapshot):
         return snapshot.connection_generation, snapshot.snapshot_sequence
 
-    def _observe_feedback_clock(self):
-        clock = self.get_clock()
-        ros_now = clock.now()
-        now = time.monotonic()
-        self._feedback_clock.observe(now, ros_now.nanoseconds, clock.ros_time_is_active)
-        return now, ros_now
-
     def _open_command_subscription(self):
         if self.cmd_sub is None:
             epoch = self._command_subscription_epoch
@@ -374,16 +363,16 @@ class ArmNode(Node):
         if self._destroyed or self._connection_closed:
             return
         try:
-            # Read the snapshot before the clocks so its receipt cannot
-            # appear newer than the host time used for freshness checks.
             snapshot = self.arm.get_snapshot()
-            now, ros_now = self._observe_feedback_clock()
             if not snapshot.connected:
                 self._report_feedback_problem(
                     "SDK closed or CAN connection failed", fault=True
                 )
                 return
-            if not snapshot.is_fresh(self.feedback_timeout, now=now):
+            captured_at = snapshot.captured_at
+            if captured_at is None or not snapshot.is_fresh(
+                self.feedback_timeout, now=time.monotonic()
+            ):
                 if self._check_feedback_health():
                     self._report_feedback_problem(
                         "waiting for a complete joint snapshot"
@@ -391,18 +380,13 @@ class ArmNode(Node):
                 return
 
             revision = self._snapshot_revision(snapshot)
-            stamp_ns = self._feedback_clock.stamp_ns(snapshot.captured_at)
-            if stamp_ns is None:
-                self._report_feedback_problem(
-                    "waiting for feedback in the current ROS clock epoch"
-                )
-                return
             if revision == self._last_published_snapshot:
                 return
             msg = JointState()
-            msg.header.stamp = Time(
-                nanoseconds=stamp_ns, clock_type=ros_now.clock_type
-            ).to_msg()
+            # Serialize the SDK's monotonic receive time without changing clocks.
+            msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(
+                round(captured_at * 1_000_000_000), 1_000_000_000
+            )
             msg.name = self.joint_names
             # Humble's generated float64 setters reject integer-valued numbers.
             # Freshness validation above still rejects non-finite snapshots.
@@ -430,7 +414,7 @@ class ArmNode(Node):
             return False
         try:
             feedback = self.arm.read_feedback_health()
-            now, _ = self._observe_feedback_clock()
+            now = time.monotonic()
             if not feedback.connected:
                 self._report_feedback_problem(
                     "SDK closed or CAN connection failed", fault=True

@@ -277,7 +277,6 @@ def test_old_queued_feedback_is_suppressed(ros_node):
     connection.subscribe(block_receiver)
     published = []
     node.state_pub.publish = published.append
-    node._publish_state()
     try:
         driver.feed(
             can.Message(arbitration_id=61, is_extended_id=False, data=[0x01, 1])
@@ -296,12 +295,9 @@ def test_old_queued_feedback_is_suppressed(ros_node):
         time.sleep(0.65)
         assert time.monotonic() - last_rx > node.feedback_timeout
         release.set()
-        wait_until(
-            lambda: all(
-                joint.torque_received_at is not None
-                for joint in raw._read_feedback().joints
-            )
-        )
+        # Wait for the queued frames to form a snapshot, rather than observing
+        # the already populated startup cache.
+        wait_until(lambda: raw.get_snapshot().angles == (0.25,) * 7)
         assert raw._read_feedback().oldest_received_at <= last_rx
         assert not raw._read_feedback().is_fresh(node.feedback_timeout)
         node._publish_state()

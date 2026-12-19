@@ -24,6 +24,25 @@ launch 从安装空间的 `config/arm_config.yaml` 读取配置。修改源码�
 
 运行中可执行 `ros2 param set /left_arm_node joint_state_hz 300.0`，右臂替换为对应节点名。修改的是 SDK 轮询目标，ROS 会在收到新完整快照时发布。
 
+## CAN 自动发现
+
+安装提供 `discover_arms()` 的 Arm SDK 后，推荐使用专用入口自动发现：
+
+```bash
+ros2 launch linker_arm_ros2 discover_arms.launch.py
+# 仅扫描指定接口
+ros2 launch linker_arm_ros2 discover_arms.launch.py channels:=can0,can1
+```
+
+省略 `channels` 会扫描所有已启用的 Linux SocketCAN 接口。未启用的接口只报告 `interface_down`，不会改动系统接口配置。
+开启后，机型和接口来自 SDK 的发现结果，覆盖本次启动的 `arm_type`、`left_arm`、`right_arm`；其他 YAML 参数照常使用。
+`discover_arms.launch.py` 只扫描一次，启动所有七轴均已验证的机械臂：可以只接一台，也可以接不同型号。
+同侧只有一台时保留原有节点和话题名称；同侧有多台时按 CAN 口分命名空间，例如 `/can0/left_arm_joint_state` 和 `/can1/left_arm_joint_state`。
+缺轴或身份未确认的候选会跳过并记录原因；扫描未完成或没有可用候选时不启动节点。
+
+节点运行期间不会重扫或自动换绑。`dual_arm.launch.py` 仍按 YAML 手动启动双臂。
+如果只想从现场设备中选择指定侧的一台，可用 `single_arm.launch.py discover:=true side:=right channels:=can2`。单臂入口默认仍按 YAML 启动。
+
 ## 节点参数与默认值
 
 直接运行节点时，默认 `arm_type=a7`、`can_interface=can0`、`cmd_timeout=3.0`、`startup_delay=6.0`、`filter_window=5`、`position_kp=20.0`，与 YAML 不同。其余上表的运动及发布参数默认值相同。

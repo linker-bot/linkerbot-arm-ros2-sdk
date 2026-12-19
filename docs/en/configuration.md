@@ -24,6 +24,25 @@ These are the repository's current YAML values, **not all node defaults**.
 
 Run `ros2 param set /left_arm_node joint_state_hz 300.0` to change the SDK polling target without restarting. ROS publishes when a new complete snapshot arrives.
 
+## CAN Discovery
+
+With an Arm SDK that provides `discover_arms()`, use the dedicated launch file for automatic discovery:
+
+```bash
+ros2 launch linker_arm_ros2 discover_arms.launch.py
+# Scan only the specified interfaces
+ros2 launch linker_arm_ros2 discover_arms.launch.py channels:=can0,can1
+```
+
+Omit `channels` to scan all active Linux SocketCAN interfaces. Down links are reported as `interface_down` and left untouched.
+The detected model and interfaces override `arm_type`, `left_arm`, and `right_arm` for that launch. All other YAML parameters still apply.
+`discover_arms.launch.py` scans once and starts all verified seven-joint arms. A single arm and mixed models are supported.
+A unique side keeps its usual node and topic names. When several arms have the same side, their CAN interfaces form separate namespaces, such as `/can0/left_arm_joint_state` and `/can1/left_arm_joint_state`.
+Incomplete candidates are skipped with diagnostics. No nodes start if the scan fails to finish or verifies no arms.
+
+Nodes do not rescan or change their binding while running. `dual_arm.launch.py` continues to start both arms from manual YAML configuration.
+To discover exactly one arm on a given side, use `single_arm.launch.py discover:=true side:=right channels:=can2`. The single-arm launch uses manual YAML configuration by default.
+
 ## Node Parameters and Defaults
 
 Direct node execution defaults to `arm_type=a7`, `can_interface=can0`, `cmd_timeout=3.0`, `startup_delay=6.0`, `filter_window=5`, and `position_kp=20.0`, which differ from YAML. The other motion and publication defaults in the table match.

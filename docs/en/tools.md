@@ -6,6 +6,8 @@ Run these tools from the ROS2 checkout with the [paired Python environment](INST
 
 ## CAN Interface Detection
 
+For normal startup with the matching SDK, use [CAN discovery](configuration.md#can-discovery). This standalone diagnostic can change interface state.
+
 ```bash
 cd ~/linkerbot_ws/src/linkerbot-arm-ros2
 g++ scripts/detect_can.cpp -std=c++17 -o scripts/detect_can

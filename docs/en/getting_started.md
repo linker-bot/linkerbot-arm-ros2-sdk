@@ -48,9 +48,11 @@ ros2 launch linker_arm_ros2 single_arm.launch.py
 ros2 launch linker_arm_ros2 single_arm.launch.py side:=right
 # Both arms: use instead of the single-arm commands above
 ros2 launch linker_arm_ros2 dual_arm.launch.py
+# Automatic discovery: requires a compatible Arm SDK and replaces manual launch
+ros2 launch linker_arm_ros2 discover_arms.launch.py
 ```
 
-Choose one launch mode. Run only one controller process for each arm. The single-arm launch exposes only `side`; other settings come from YAML. The dual-arm launch exposes no arguments.
+Choose one launch mode and run only one controller process for each arm. Manual launch reads the model and interface from YAML. [Automatic discovery](configuration.md#can-discovery) scans active CAN interfaces and can start a single arm or multiple arms of different models.
 
 ## 4. Read State
 

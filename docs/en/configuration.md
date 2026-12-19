@@ -16,13 +16,32 @@ These are the repository's current YAML values, **not all node defaults**.
 | `feedback_timeout` | `0.5` | Maximum host reception age of feedback, seconds |
 | `cmd_timeout` | `6.0` | Time without accepted targets before slow-speed fallback, seconds |
 | `slow_max_velocity` | `0.5` | Startup, homing, and recovery speed, rad/s |
-| `normal_max_velocity` | `3.0` | Normal speed setting, rad/s |
+| `normal_max_velocity` | Unset | Normal speed in rad/s; defaults to 2.0 for H75 and 3.0 for other models |
 | `startup_delay` | `2.0` | Delay from the first accepted target to normal speed, seconds |
 | `filter_window` | `1` | Moving-average window; 1 disables smoothing |
 
 `calibrate_zero: true` stores the current pose as zero; it does not move to an existing zero pose. Read [Zero Calibration](tools.md#zero-calibration) before using it.
 
 Run `ros2 param set /left_arm_node joint_state_hz 300.0` to change the SDK polling target without restarting. ROS publishes when a new complete snapshot arrives.
+
+## CAN Discovery
+
+With an Arm SDK that provides `discover_arms()`, use the dedicated launch file for automatic discovery:
+
+```bash
+ros2 launch linker_arm_ros2 discover_arms.launch.py
+# Scan only the specified interfaces
+ros2 launch linker_arm_ros2 discover_arms.launch.py channels:=can0,can1
+```
+
+Omit `channels` to scan all active Linux SocketCAN interfaces. Down links are reported as `interface_down` and left untouched.
+The detected model and interfaces override `arm_type`, `left_arm`, and `right_arm` for that launch. All other YAML parameters still apply.
+`discover_arms.launch.py` scans once and starts all verified seven-joint arms. A single arm and mixed models are supported.
+A unique side keeps its usual node and topic names. When several arms have the same side, their CAN interfaces form separate namespaces, such as `/can0/left_arm_joint_state` and `/can1/left_arm_joint_state`.
+Incomplete candidates are skipped with diagnostics. No nodes start if the scan fails to finish or verifies no arms.
+
+Nodes do not rescan or change their binding while running. `dual_arm.launch.py` continues to start both arms from manual YAML configuration.
+To discover exactly one arm on a given side, use `single_arm.launch.py discover:=true side:=right channels:=can2`. The single-arm launch uses manual YAML configuration by default.
 
 ## Node Parameters and Defaults
 
@@ -49,7 +68,7 @@ Current launch files do not forward `world_frame` or `tcp_offset` from YAML. Set
 
 - `joint_state_hz`, `feedback_timeout`, and `cmd_timeout` must be finite and positive.
 - `startup_delay` must be finite and nonnegative; `filter_window` must be a positive integer.
-- `slow_max_velocity` is in `(0, 50]`, and `normal_max_velocity` in `[0, 50]` rad/s. Zero does not bypass the SDK's positive-speed requirement for motion.
+- H75 uses the SDK's default joint speed cap (currently 2.0 rad/s); other models retain the 50 rad/s ROS parameter bound. `slow_max_velocity` must be positive and `normal_max_velocity` may be zero. For H75, remove an existing `normal_max_velocity: 3.0` setting or set it to at most 2.0. With auto-discovery, each node validates against its detected model.
 - `position_kp` must be finite, nonnegative, and representable as float32. `tcp_offset` must contain three finite numbers.
 - Model, side, and frame must be valid; the interface name must be nonempty; startup switches must be booleans.
 

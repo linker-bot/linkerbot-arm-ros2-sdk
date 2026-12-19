@@ -6,6 +6,8 @@
 
 ## CAN 接口检测
 
+使用配套 SDK 时，日常启动可用[CAN 自动发现](configuration.md#can-自动发现)。以下独立工具仍用于手工诊断，可更改接口状态，需按下面的步骤运行。
+
 ```bash
 cd ~/linkerbot_ws/src/linkerbot-arm-ros2
 g++ scripts/detect_can.cpp -std=c++17 -o scripts/detect_can

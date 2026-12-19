@@ -51,7 +51,7 @@ ros2 topic list
 ros2 topic info /left_arm_joint_state --verbose
 ```
 
-Check the side, namespace, ROS domain, and QoS. Inspect `Joint state publication paused` logs for incomplete/stale fields, CAN faults, or an unmapped clock epoch. Repeated caches do not become new measurements. See [Feedback Validity](feedback.md) for recovery.
+Check the side, namespace, ROS domain, and QoS. Inspect `Joint state publication paused` logs for incomplete or stale fields and CAN faults. Repeated caches do not become new measurements. See [Feedback Validity](feedback.md) for recovery.
 
 ## Targets Have No Effect
 

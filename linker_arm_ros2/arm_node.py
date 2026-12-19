@@ -15,13 +15,11 @@ from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
-from rclpy.time import Time
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
 from linker_arm_ros2.arm_factory import create_arm
-from linker_arm_ros2.arm_protocol import ArmProtocol
-from linker_arm_ros2.feedback_clock import FeedbackClock
+from linker_arm_ros2.arm_protocol import ArmProtocol, EnableRollbackUnconfirmed
 from linker_arm_ros2.lifecycle_tasks import LifecycleTasks, TaskCancelled
 
 NUM_JOINTS = 7
@@ -69,6 +67,12 @@ class ArmNode(Node):
     def _initialize(self):
         # ── 参数（由 arm_config.yaml 通过 launch 注入）──────────────
         self.declare_parameter("arm_type", "a7")
+        self.arm_type = self.get_parameter("arm_type").value
+        self._joint_speed_limit = 50.0
+        if isinstance(self.arm_type, str) and self.arm_type.lower() == "h75":
+            from linkerbot_arm.arm.h75 import H75MotorConfig
+
+            self._joint_speed_limit = H75MotorConfig().max_velocity
         self.declare_parameter("side", "left")
         self.declare_parameter("can_interface", "can0")
         self.declare_parameter(
@@ -79,19 +83,17 @@ class ArmNode(Node):
         self.declare_parameter("world_frame", "urdf")
         self.declare_parameter("tcp_offset", [0.0, 0.0, 0.0])
         self.declare_parameter("slow_max_velocity", 0.5)
-        self.declare_parameter("normal_max_velocity", 3.0)
+        self.declare_parameter("normal_max_velocity", min(3.0, self._joint_speed_limit))
         self.declare_parameter("startup_delay", 6.0)
         self.declare_parameter("filter_window", 5)
         self.declare_parameter("position_kp", 20.0)
 
-        self.arm_type = self.get_parameter("arm_type").value
         self.side = self.get_parameter("side").value
         self.can_interface = self.get_parameter("can_interface").value
         self.joint_state_hz = self.get_parameter("joint_state_hz").value
         self.feedback_timeout = float(self.get_parameter("feedback_timeout").value)
         if not math.isfinite(self.feedback_timeout) or self.feedback_timeout <= 0:
             raise ValueError("feedback_timeout must be finite and positive")
-        self._feedback_clock = FeedbackClock(self.feedback_timeout)
         self._feedback_problem = None
         self.cmd_timeout = self.get_parameter("cmd_timeout").value
         self.world_frame = self.get_parameter("world_frame").value
@@ -141,7 +143,6 @@ class ArmNode(Node):
         self._command_topic = control_topic
         self._open_command_subscription()
         self._snapshot_guard = self.create_guard_condition(self._publish_state)
-        self._observe_feedback_clock()
 
         # Control maintenance and loss detection do not drive publication.
         self.create_timer(_CONTROL_MAINTENANCE_PERIOD_S, self._control_loop)
@@ -262,13 +263,6 @@ class ArmNode(Node):
     def _snapshot_revision(snapshot):
         return snapshot.connection_generation, snapshot.snapshot_sequence
 
-    def _observe_feedback_clock(self):
-        clock = self.get_clock()
-        ros_now = clock.now()
-        now = time.monotonic()
-        self._feedback_clock.observe(now, ros_now.nanoseconds, clock.ros_time_is_active)
-        return now, ros_now
-
     def _open_command_subscription(self):
         if self.cmd_sub is None:
             epoch = self._command_subscription_epoch
@@ -329,10 +323,11 @@ class ArmNode(Node):
         if finite("startup_delay", self.startup_delay) < 0:
             raise ValueError("startup_delay must be non-negative")
         # Homing needs positive speed for a nonzero return distance.
-        if not 0 < finite("slow_max_velocity", self.slow_max_velocity) <= 50:
-            raise ValueError("slow_max_velocity must be in (0, 50] rad/s")
-        if not 0 <= finite("normal_max_velocity", self.normal_max_velocity) <= 50:
-            raise ValueError("normal_max_velocity must be in [0, 50] rad/s")
+        limit = self._joint_speed_limit
+        if not 0 < finite("slow_max_velocity", self.slow_max_velocity) <= limit:
+            raise ValueError(f"slow_max_velocity must be in (0, {limit:g}] rad/s")
+        if not 0 <= finite("normal_max_velocity", self.normal_max_velocity) <= limit:
+            raise ValueError(f"normal_max_velocity must be in [0, {limit:g}] rad/s")
         kp = finite("position_kp", self.position_kp)
         if kp < 0:
             raise ValueError("position_kp must be non-negative")
@@ -374,16 +369,16 @@ class ArmNode(Node):
         if self._destroyed or self._connection_closed:
             return
         try:
-            # Read the snapshot before the clocks so its receipt cannot
-            # appear newer than the host time used for freshness checks.
             snapshot = self.arm.get_snapshot()
-            now, ros_now = self._observe_feedback_clock()
             if not snapshot.connected:
                 self._report_feedback_problem(
                     "SDK closed or CAN connection failed", fault=True
                 )
                 return
-            if not snapshot.is_fresh(self.feedback_timeout, now=now):
+            captured_at = snapshot.captured_at
+            if captured_at is None or not snapshot.is_fresh(
+                self.feedback_timeout, now=time.monotonic()
+            ):
                 if self._check_feedback_health():
                     self._report_feedback_problem(
                         "waiting for a complete joint snapshot"
@@ -391,18 +386,13 @@ class ArmNode(Node):
                 return
 
             revision = self._snapshot_revision(snapshot)
-            stamp_ns = self._feedback_clock.stamp_ns(snapshot.captured_at)
-            if stamp_ns is None:
-                self._report_feedback_problem(
-                    "waiting for feedback in the current ROS clock epoch"
-                )
-                return
             if revision == self._last_published_snapshot:
                 return
             msg = JointState()
-            msg.header.stamp = Time(
-                nanoseconds=stamp_ns, clock_type=ros_now.clock_type
-            ).to_msg()
+            # Serialize the SDK's monotonic receive time without changing clocks.
+            msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(
+                round(captured_at * 1_000_000_000), 1_000_000_000
+            )
             msg.name = self.joint_names
             # Humble's generated float64 setters reject integer-valued numbers.
             # Freshness validation above still rejects non-finite snapshots.
@@ -430,7 +420,7 @@ class ArmNode(Node):
             return False
         try:
             feedback = self.arm.read_feedback_health()
-            now, _ = self._observe_feedback_clock()
+            now = time.monotonic()
             if not feedback.connected:
                 self._report_feedback_problem(
                     "SDK closed or CAN connection failed", fault=True
@@ -792,13 +782,52 @@ class ArmNode(Node):
     def _enable(self, cancel):
         with self._command_lock:
             self._check_task(cancel)
-            if self.enabled:
+            checked = getattr(self.arm, "checked_enable", None)
+            if checked is not None:
+                try:
+                    started = checked()
+                except BaseException as error:
+                    # No arm-wide cleanup: the SDK already rolled back exactly
+                    # the drives it touched. Keep shutdown cleanup armed if needed.
+                    uncertain = isinstance(error, EnableRollbackUnconfirmed)
+                    self._may_be_enabled |= self.enabled or uncertain
+                    self._halted |= uncertain
+                    self.enabled = False
+                    self._discard_command_subscription()
+                    self._reset_command_state()
+                    raise
+                if not started:
+                    if not self.enabled:
+                        self._discard_command_subscription()
+                        self._reset_command_state()
+                    self.enabled = self._may_be_enabled = True
+                    if not self._halted:
+                        self._open_command_subscription()
+                    return f"{self.side} arm already enabled"
+                self._discard_command_subscription()
+                self._reset_command_state()
+            elif self.enabled:
                 return f"{self.side} arm already enabled"
-            # Track partial enable so an error still triggers driver cleanup.
+
+            # Only the legacy enable path and a confirmed new activation can
+            # reach cleanup here. No configuration writes on a checked no-op.
             self._may_be_enabled = True
-            self.arm.enable()
-            self.enabled = True
-            self._apply_position_kps()
+            try:
+                if checked is None:
+                    self.arm.enable()
+                self.enabled = True
+                self._apply_position_kps()
+                if checked is not None and not self._halted:
+                    self._open_command_subscription()
+            except BaseException:
+                if not cancel.is_set():
+                    try:
+                        self._close_connection()
+                    except BaseException as cleanup_error:
+                        self.get_logger().error(
+                            f"Enable cleanup failed: {cleanup_error}"
+                        )
+                raise
         return f"{self.side} arm enabled"
 
     def _calibrate(self, cancel):
@@ -832,15 +861,7 @@ class ArmNode(Node):
                     )
                 # Explicit re-enable prepares a measured hold. Preserve the
                 # ROS and SDK stop latches until a separate resume succeeds.
-            try:
-                return self._enable(cancel)
-            except BaseException:
-                if not cancel.is_set():
-                    try:
-                        self._close_connection()
-                    except BaseException:
-                        pass  # Keep the enable failure as the service response.
-                raise
+            return self._enable(cancel)
 
         return await self._service_task(response, enable)
 
@@ -927,7 +948,14 @@ class ArmNode(Node):
 
     async def _srv_reset_error(self, request, response):
         def reset(cancel):
-            self._task_call(cancel, self.arm.reset_error)
+            with self._command_lock:
+                self._check_task(cancel)
+                self.arm.reset_error()
+                if self.arm_type.lower() == "a7lite":
+                    # The checked SDK only clears confirmed stopped drives.
+                    self.enabled = self._may_be_enabled = False
+                    self._discard_command_subscription()
+                    self._reset_command_state()
             return f"{self.side} arm errors reset"
 
         return await self._service_task(response, reset)

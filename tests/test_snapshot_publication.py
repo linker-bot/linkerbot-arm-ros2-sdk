@@ -43,9 +43,12 @@ class SnapshotFeed:
             self.changed.notify_all()
 
 
-@pytest.mark.parametrize("model", ["a7", "p7", "a7lite", "h75"])
+@pytest.mark.parametrize(
+    "model, use_sim_time",
+    [("a7", False), ("p7", False), ("a7lite", False), ("h75", False), ("a7lite", True)],
+)
 def test_snapshot_events_publish_fresh_revisions_and_rate_is_mutable(
-    monkeypatch, model
+    monkeypatch, model, use_sim_time
 ):
     feed = SnapshotFeed(h75=model == "h75")
     fake = Mock(wraps=feed)
@@ -68,6 +71,8 @@ def test_snapshot_events_publish_fresh_revisions_and_rate_is_mutable(
             f"arm_type:={model}",
             "-p",
             "joint_state_hz:=10.0",
+            "-p",
+            f"use_sim_time:={str(use_sim_time).lower()}",
         ]
     )
     node = None
@@ -77,6 +82,8 @@ def test_snapshot_events_publish_fresh_revisions_and_rate_is_mutable(
         executor.add_node(node)
         publisher = Mock()
         monkeypatch.setattr(node.state_pub, "publish", publisher)
+        if use_sim_time:
+            assert node.get_clock().now().nanoseconds == 0  # no /clock messages
         fake.set_feedback_rate.assert_called_once_with(10.0)
         feed.push(captured_at=received - 10)
         node._control_loop()
@@ -94,8 +101,7 @@ def test_snapshot_events_publish_fresh_revisions_and_rate_is_mutable(
         assert list(msg.velocity) == [0.125] * 7
         assert list(msg.effort) == ([] if model == "h75" else [1.25] * 7)
         stamp_ns = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
-        assert stamp_ns > 0
-        assert stamp_ns <= node.get_clock().now().nanoseconds
+        assert stamp_ns == round(feed.snapshot.captured_at * 10**9)
         from rclpy.parameter import Parameter
 
         result = node.set_parameters([Parameter("joint_state_hz", value=200.0)])[0]

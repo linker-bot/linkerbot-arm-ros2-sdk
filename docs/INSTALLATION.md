@@ -38,13 +38,15 @@ SDK 构造机械臂时需要 Pinocchio，即使只做关节控制也不能省略
 
 <a id="paired-sdk"></a>
 
-Arm 1.0.1 发布到 PyPI 后，按清单安装 Arm 1.0.1 和已发布的 Transport 1.0.1。
+按清单安装锁定的公开 Arm SDK 提交和 Transport 1.0.1。使用 `--force-reinstall` 确保已有的同版本 Arm 包也会换成清单指定的源码。
 
 ```bash
-python -m pip install -c "$ARM_CONSTRAINTS" -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"
+python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"
 python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
 python -m pip check
 ```
+
+H75 和 A7 Lite 的 `enable` 需要上述清单指定的 SDK 支持使能状态读回。如果环境仍加载旧 SDK，节点会拒绝这两款的 `enable`，以及 A7 Lite 的 `reset_error` 和 `calibrate_zero`。遇到该情况请按清单重新安装配套 SDK。
 
 ## 5. 构建 ROS2 包
 

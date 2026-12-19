@@ -19,6 +19,7 @@ from linker_arm_ros2.sdk_adapter import LinkerBotSDKAdapter
 
 # arm_node must bootstrap source SDK discovery before importing SDK classes.
 # isort: split
+from linkerbot_arm import ControlMode
 from linkerbot_arm._transport import can as sdk_can
 from linkerbot_arm.arm.a7.a7 import A7
 from linkerbot_arm.arm.a7.motor import A7Motor, SensorType
@@ -80,6 +81,8 @@ def ros_node(monkeypatch, wait_for_tasks):
     raw = A7.__new__(A7)
     raw._can_dispatcher = connection
     raw._motors = [A7Motor(mid, connection) for mid in range(61, 68)]
+    # The test bypasses drive setup and starts in a known, enabled PP state.
+    raw._control_mode = ControlMode.PP
     raw._motion_timer = MotionTimer()
     raw._closed = False
     raw._closing = False
@@ -131,12 +134,11 @@ def wait_until(predicate, timeout=3):
 
 
 def drain(connection):
-    wait_until(
-        lambda: (
-            connection._tx.get_health().pending_fifo == 0
-            and connection._tx.get_health().in_flight_frames == 0
-        )
-    )
+    def idle():
+        health = connection._tx.get_health()
+        return health.pending_total == 0 and not health.in_flight
+
+    wait_until(idle)
 
 
 def call_service(node, name):
@@ -181,6 +183,10 @@ def test_new_target_supersedes_pending_before_physical_send(
     node._cmd_callback(pending)
     release.set()
     node.wait_for_tasks()
+    # This test covers a pending ROS command during speed configuration.
+    # Start the first group before testing the next command; an unstarted
+    # SDK group can instead be replaced under the streaming contract.
+    drain(connection)
 
     command(node, 0.6)
     node._control_loop()
@@ -274,7 +280,6 @@ def test_old_queued_feedback_is_suppressed(ros_node):
     connection.subscribe(block_receiver)
     published = []
     node.state_pub.publish = published.append
-    node._publish_state()
     try:
         driver.feed(
             can.Message(arbitration_id=61, is_extended_id=False, data=[0x01, 1])
@@ -293,12 +298,9 @@ def test_old_queued_feedback_is_suppressed(ros_node):
         time.sleep(0.65)
         assert time.monotonic() - last_rx > node.feedback_timeout
         release.set()
-        wait_until(
-            lambda: all(
-                joint.torque_received_at is not None
-                for joint in raw._read_feedback().joints
-            )
-        )
+        # Wait for the queued frames to form a snapshot, rather than observing
+        # the already populated startup cache.
+        wait_until(lambda: raw.get_snapshot().angles == (0.25,) * 7)
         assert raw._read_feedback().oldest_received_at <= last_rx
         assert not raw._read_feedback().is_fresh(node.feedback_timeout)
         node._publish_state()

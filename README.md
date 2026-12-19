@@ -12,7 +12,13 @@ Control left and right LinkerBot A7, A7 Lite, P7, and H75 arms through ROS2 topi
 
 The [Developer User Manual](docs/en/environment_setup.md) covers configuration, lifecycle services, feedback timestamps, calibration, troubleshooting, and [Docker validation](docs/en/testing.md).
 
-The ROS 2 Python module is `linker_arm_ros2`. Install the paired [SDK versions](requirements/source-versions.txt): Arm 1.0.1 and Transport 1.0.1. Start the node for feedback, and use separate `enable` and `home` services when needed.
+The ROS 2 Python module is `linker_arm_ros2`. Install the paired [dependencies](requirements/source-versions.txt): the pinned public Arm SDK commit and Transport 1.0.1. Start the node for feedback, and use separate `enable` and `home` services when needed.
+
+## P7 Control and Feedback
+
+The P7 control topic accepts seven joint positions (`JointState.position`) and ignores `velocity` and `effort`.
+On the state topic, `JointState.effort` reports joint torque from the drives in N·m.
+The ROS 2 interface does not accept joint torque or end-effector force commands.
 
 ## Development and Validation
 

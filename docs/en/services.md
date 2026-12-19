@@ -6,12 +6,12 @@ All services use `std_srvs/srv/Trigger`. Launch names the left node `left_arm_no
 
 | Suffix | Behavior |
 | --- | --- |
-| `enable` | Enable and apply A7 Lite KP; call `home` separately |
+| `enable` | Enable; apply A7 Lite KP only on a new activation. Call `home` separately |
 | `disable` | Cancel the active task, disable, and pause target admission |
 | `home` | Perform cancellable slow-speed homing while enabled |
 | `emergency_stop` | Cancel the active task, invoke SDK software stop, and pause target admission |
 | `resume` | Validate feedback/state and reopen targets while enabled, without homing |
-| `reset_error` | Reset motor errors without automatically resuming control |
+| `reset_error` | Reset errors without resuming control. A7 Lite must be disabled first |
 
 `home` moves to the calibrated zero pose; `calibrate_zero` stores the current pose as zero. They are not interchangeable.
 
@@ -34,6 +34,10 @@ Lifecycle work runs in a worker while the service coroutine waits for its result
 `disable` and `emergency_stop` can cancel the active task. The cancelled request fails. A stop response also waits for SDK calls and the original worker to exit; software stop is not an instantaneous hardware emergency stop.
 
 With a latched feedback fault, an enabled arm must recover feedback and call `resume`. If it was explicitly disabled, recover feedback and call `enable` first; motion remains locked until `resume`.
+
+H75 and A7 Lite read actual drive state for `enable`. If all drives are already enabled, the service makes no parameter writes. Partial enable or failed readback is reported without an implicit disable or connection close. If activation has started, the SDK rolls back only the joints it attempted. If rollback cannot be confirmed, motion stays locked: explicitly `disable`, then `enable` and `resume`. A failed A7 Lite KP write after a new activation still triggers disable and connection cleanup.
+
+On A7 Lite, `reset_error` requires all drives to be stopped. Successful reset also clears the node's enabled flag and its queued targets. The next `enable` checks the drives again.
 
 <a id="stop-and-resume"></a>
 

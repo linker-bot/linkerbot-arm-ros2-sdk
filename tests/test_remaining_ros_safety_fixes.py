@@ -103,6 +103,51 @@ def test_zero_normal_speed_and_zero_startup_delay_remain_valid(ros, monkeypatch)
         node.destroy_node()
 
 
+@pytest.mark.parametrize(
+    "model,parameter,value,expected",
+    [
+        ("h75", None, None, 2.0),
+        ("H75", "normal_max_velocity", 2.0, 2.0),
+        ("h75", "slow_max_velocity", 2.0, 2.0),
+        ("h75", "normal_max_velocity", 2.0943951023931953, None),
+        ("h75", "slow_max_velocity", 2.0943951023931953, None),
+        ("a7lite", "normal_max_velocity", 3.0, 3.0),
+    ],
+)
+def test_joint_speed_settings_use_selected_models_limit(
+    ros, monkeypatch, model, parameter, value, expected
+):
+    factory = Mock()
+    monkeypatch.setattr(ros, "create_arm", factory)
+    overrides = {"arm_type": model}
+    if parameter is not None:
+        overrides[parameter] = value
+    original = ros.ArmNode.get_parameter
+    monkeypatch.setattr(
+        ros.ArmNode,
+        "get_parameter",
+        lambda self, name: (
+            SimpleNamespace(value=overrides[name])
+            if name in overrides
+            else original(self, name)
+        ),
+    )
+    if expected is None:
+        with pytest.raises(ValueError, match=parameter + ".*2"):
+            ros.ArmNode()
+        factory.assert_not_called()
+        return
+    node = ros.ArmNode()
+    try:
+        assert node.normal_max_velocity == expected
+        if parameter == "slow_max_velocity":
+            assert node.slow_max_velocity == value
+        assert node._set_speed_mode(normal=True)
+        factory.return_value.set_velocities.assert_called_once_with([expected] * 7)
+    finally:
+        node.destroy_node()
+
+
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_names_do_not_change_the_legacy_fixed_position_order(
     ros, monkeypatch, side, wait_for_tasks

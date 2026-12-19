@@ -18,12 +18,11 @@ from linkerbot_arm.arm.p7.motor_v2 import MotorV2
 from rclpy.time import Time
 
 from linker_arm_ros2 import arm_node
-from linker_arm_ros2.feedback_clock import FeedbackClock
 
 
-def sample(received, **kwargs):
+def sample(received, *, angle=1, **kwargs):
     return ArmFeedback(
-        (JointFeedback(1, 2, 3, received, received, received),) * 7,
+        (JointFeedback(angle, 2, 3, received, received, received),) * 7,
         **({"connected": True} | kwargs),
     )
 
@@ -50,10 +49,6 @@ def node(monkeypatch, snapshot_for):
     monkeypatch.setattr(instance, "get_clock", lambda: clock)
     monkeypatch.setattr(instance, "get_logger", lambda: Mock())
     monkeypatch.setattr(arm_node.time, "monotonic", lambda: instance.host_time)
-    # Seed the first clock observation, before the next received sample.
-    fake.read_feedback_health.return_value = sample(99.9)
-    instance._publish_state()
-    assert instance.state_pub.publish.call_count == 0
     yield instance
     instance.destroy_node()
     rclpy.shutdown()
@@ -79,7 +74,7 @@ def test_repeated_snapshot_is_skipped_then_expires_and_recovers(node):
     assert list(msg.position) == [1.0] * 7
     assert list(msg.velocity) == [2.0] * 7
     assert list(msg.effort) == [3.0] * 7
-    assert first_stamp == 10_000_000_000  # clock observation preceding reception
+    assert first_stamp == 100_005_000_000
     advance(node, 0.2)
     node._publish_state()
     assert stamp(node) == first_stamp
@@ -155,38 +150,34 @@ def test_invalid_feedback_suppresses_complete_message(node, fault):
     assert node._feedback_problem
 
 
-@pytest.mark.parametrize("simulated,jump", [(False, 5.0), (False, -5.0), (True, -5.0)])
-def test_clock_jumps_require_new_feedback_from_every_field(node, simulated, jump):
+@pytest.mark.parametrize(
+    "simulated,ros_step", [(False, 0.001), (True, 0.0), (True, 5.0), (True, -5.0)]
+)
+def test_consecutive_snapshots_preserve_subperiod_receive_times(
+    node, simulated, ros_step
+):
     node.test_clock.ros_time_is_active = simulated
-    # Switching clock type resets history, then establish a new sample.
-    advance(node)
+    node.arm.read_feedback_health.return_value = sample(100.001_000_123, angle=0.1)
+    advance(node, 0.005)
     node._publish_state()
-    node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
-    advance(node)
+    # Both SDK samples were received before the first publication callback.
+    node.arm.read_feedback_health.return_value = sample(100.004_000_123, angle=0.2)
+    advance(node, 0.001, ros_step)
     node._publish_state()
-    count = node.state_pub.publish.call_count
-    assert count == 1
-    advance(node, 0.01, jump)
-    node._publish_state()
-    assert node.state_pub.publish.call_count == count
-    assert "clock epoch" in node._feedback_problem
-    advance(node)
-    node._publish_state()  # unchanged pre-jump cache is still refused
-    assert node.state_pub.publish.call_count == count
-    node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
-    advance(node)
-    node._publish_state()
-    assert node.state_pub.publish.call_count == count + 1
+    published = [call.args[0] for call in node.state_pub.publish.call_args_list]
+    assert [
+        (msg.header.stamp.sec, msg.header.stamp.nanosec, msg.position[0])
+        for msg in published
+    ] == [(100, 1_000_123, 0.1), (100, 4_000_123, 0.2)]
+    assert node._feedback_problem is None
 
 
 def test_paused_sim_time_does_not_pause_feedback_expiry(node):
     node.test_clock.ros_time_is_active = True
-    advance(node)
-    node._publish_state()
     node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
     advance(node, ros_delta=0.0)
     node._publish_state()
-    first = stamp(node)
+    assert stamp(node) == 100_005_000_000
     advance(node, 0.6, 0.0)
     node._publish_state()
     assert node.state_pub.publish.call_count == 1
@@ -195,7 +186,7 @@ def test_paused_sim_time_does_not_pause_feedback_expiry(node):
     advance(node, 0.01, 0.0)
     node._publish_state()
     assert node.state_pub.publish.call_count == 2
-    assert stamp(node) == first  # paused ROS time cannot be made to advance
+    assert stamp(node) == 100_610_000_000
 
 
 def test_connection_closed_while_reading_does_not_publish(node):
@@ -245,36 +236,18 @@ def test_real_sdk_decoder_to_ros_chain_and_bus_fault(node, cls):
                     data=bytes.fromhex("01ffffffff00071e"),
                 )
             )
+        advance(node, 0.001)
     node.arm.read_feedback_health.side_effect = sdk._read_feedback
     node.arm.get_snapshot.side_effect = sdk.get_snapshot
     advance(node, 0.005)
     node._publish_state()
     assert node.state_pub.publish.call_count == 1
+    assert stamp(node) == 100_005_000_000
     sdk._on_bus_error(RuntimeError("lost bus"))
     advance(node)
     node._publish_state()
     assert node.state_pub.publish.call_count == 1
     assert "connection failed" in node._feedback_problem
-
-
-def test_clock_history_is_bounded_and_does_not_freshen_repeats():
-    clock = FeedbackClock(0.5)
-    for i in range(10000):
-        host = 100.0 + i / 100
-        clock.observe(host, round(host * 1e9), False)
-        if i >= 49:
-            assert clock.stamp_ns(host - 0.49) <= (host - 0.49) * 1e9 + 1
-    assert len(clock._ticks) <= 52
-    clock.observe(200.0, 0, True)
-    assert clock.stamp_ns(200.0) is None
-
-
-def test_scaled_sim_time_uses_observations_not_wall_age():
-    clock = FeedbackClock(0.5)
-    clock.observe(100.0, 10_000_000_000, True)
-    clock.observe(100.1, 10_200_000_000, True)
-    assert clock.stamp_ns(100.05) == 10_000_000_000
-    assert clock.stamp_ns(100.1) == 10_200_000_000
 
 
 def test_faster_fields_do_not_advance_the_oldest_sample_stamp(node):
@@ -310,33 +283,3 @@ def test_invalid_timeout_is_rejected_before_opening_sdk(monkeypatch, timeout):
         constructor.assert_not_called()
     finally:
         rclpy.shutdown()
-
-
-def test_large_forward_sim_steps_keep_old_stamp_and_accept_new_samples(node):
-    node.test_clock.ros_time_is_active = True
-    advance(node)
-    node._publish_state()
-    node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
-    advance(node)
-    node._publish_state()
-    first = stamp(node)
-    advance(node, 0.01, 5.0)
-    node._publish_state()
-    assert stamp(node) == first  # old sample does not acquire the forward step
-    for _ in range(5):
-        previous_ros = node.ros_ns
-        node.arm.read_feedback_health.return_value = sample(node.host_time + 0.005)
-        advance(node, 0.01, 5.0)
-        node._publish_state()
-        assert node._feedback_problem is None
-        assert stamp(node) == previous_ros
-
-
-def test_slow_sim_callbacks_accept_fresh_samples_without_starvation():
-    clock = FeedbackClock(0.5)
-    for i in range(10):
-        clock.observe(100 + i, (10 + i) * 1_000_000_000, True)
-        if i:
-            # A recent sample can map conservatively to the preceding tick,
-            # even when clock observations are slower than the age threshold.
-            assert clock.stamp_ns(100 + i - 0.1) == (9 + i) * 1_000_000_000

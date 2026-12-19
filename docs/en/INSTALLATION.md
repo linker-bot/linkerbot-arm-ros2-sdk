@@ -38,13 +38,15 @@ The SDK requires Pinocchio when constructing an arm, including for joint-only co
 
 <a id="paired-sdk"></a>
 
-After Arm 1.0.1 is published to PyPI, use the version list to install it with Transport 1.0.1.
+Install the public Arm SDK commit pinned in the manifest with Transport 1.0.1. Use `--force-reinstall` to replace an existing Arm package with the pinned source even when its version number matches.
 
 ```bash
-python -m pip install -c "$ARM_CONSTRAINTS" -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"
+python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"
 python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
 python -m pip check
 ```
+
+H75 and A7 Lite `enable` require drive-state readback from the pinned SDK. A node that loads an older SDK rejects `enable` for these two models, plus `reset_error` and `calibrate_zero` on A7 Lite. Reinstall the paired SDK using the source manifest in that case.
 
 ## 5. Build the ROS2 Package
 

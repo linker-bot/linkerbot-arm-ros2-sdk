@@ -48,9 +48,11 @@ ros2 launch linker_arm_ros2 single_arm.launch.py
 ros2 launch linker_arm_ros2 single_arm.launch.py side:=right
 # 双臂：替代上述单臂启动
 ros2 launch linker_arm_ros2 dual_arm.launch.py
+# 自动发现：需要配套 Arm SDK；可替代上述手动启动方式
+ros2 launch linker_arm_ros2 discover_arms.launch.py
 ```
 
-选择其中一种启动方式，同一机械臂只运行一个控制进程。单臂唯一 launch 参数为 `side`，其他参数从 YAML 读取；双臂没有 launch 参数。
+选择其中一种启动方式，同一机械臂只运行一个控制进程。手动启动从 YAML 读取机型和接口；[自动发现](configuration.md#can-自动发现)只扫描已启用的 CAN 接口，可启动单臂或不同型号的多台机械臂。
 
 ## 4. 读取状态
 

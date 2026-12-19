@@ -6,7 +6,7 @@ import pytest
 
 from linker_arm_ros2 import sdk_adapter
 from linker_arm_ros2.arm_factory import create_arm
-from linker_arm_ros2.arm_protocol import ArmProtocol
+from linker_arm_ros2.arm_protocol import ArmProtocol, EnableRollbackUnconfirmed
 
 # The adapter must discover a source-only SDK before importing it directly.
 # isort: split
@@ -57,7 +57,10 @@ def test_adapter_contract(monkeypatch, arm_type, public, sdk, args, kwargs):
         tcp_offset=[0.0, 0.1, 0.0],
     )
     assert arm.raw_sdk is cls.return_value
-    method = getattr(cls.return_value, sdk)
+    method = getattr(
+        cls.return_value,
+        "_enable_checked" if public == "enable" and arm_type == "a7lite" else sdk,
+    )
     if public.startswith("get_"):
         method.return_value = [0.0] * 7
     result = getattr(arm, public)(*args, **kwargs)
@@ -95,6 +98,33 @@ def test_old_sdk_is_rejected_before_opening_or_enabling(monkeypatch):
     monkeypatch.setitem(sdk_adapter._ARM_CLASSES, "a7", OldSDK)
     with pytest.raises(RuntimeError, match="cancellable home support"):
         create_arm("a7", "left", "can0")
+
+
+@pytest.mark.parametrize("arm_type", ["a7lite", "h75"])
+def test_checked_enable_translates_only_unconfirmed_rollback(monkeypatch, arm_type):
+    cls = create_autospec(sdk_adapter._ARM_CLASSES[arm_type])
+    monkeypatch.setitem(sdk_adapter._ARM_CLASSES, arm_type, cls)
+    arm = create_arm(arm_type, "left", "can0")
+    enable = cls.return_value._enable_checked
+    enable.return_value = False
+    assert arm.checked_enable() is False
+    enable.side_effect = linkerbot_arm.exceptions._EnableRollbackUnconfirmed(
+        "joint 1 unconfirmed"
+    )
+    with pytest.raises(EnableRollbackUnconfirmed, match="joint 1"):
+        arm.checked_enable()
+    cls.return_value.disable.assert_not_called()
+
+
+def test_old_lite_sdk_cannot_issue_implicit_stop(monkeypatch):
+    cls = create_autospec(sdk_adapter.A7lite)
+    cls.return_value._enable_checked = None
+    monkeypatch.setitem(sdk_adapter._ARM_CLASSES, "a7lite", cls)
+    arm = create_arm("a7lite", "left", "can0")
+    for operation in ("enable", "reset_error", "calibrate_zero"):
+        with pytest.raises(RuntimeError, match="paired SDK with checked lifecycle"):
+            getattr(arm, operation)()
+        getattr(cls.return_value, operation).assert_not_called()
 
 
 @pytest.mark.parametrize("arm_type", ["a7", "a7lite", "p7"])

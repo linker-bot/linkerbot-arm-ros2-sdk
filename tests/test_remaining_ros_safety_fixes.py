@@ -127,7 +127,9 @@ def test_joint_speed_settings_use_selected_models_limit(
         ros.ArmNode,
         "get_parameter",
         lambda self, name: (
-            SimpleNamespace(value=overrides[name]) if name in overrides else original(self, name)
+            SimpleNamespace(value=overrides[name])
+            if name in overrides
+            else original(self, name)
         ),
     )
     if expected is None:

@@ -57,7 +57,10 @@ def test_adapter_contract(monkeypatch, arm_type, public, sdk, args, kwargs):
         tcp_offset=[0.0, 0.1, 0.0],
     )
     assert arm.raw_sdk is cls.return_value
-    method = getattr(cls.return_value, "_enable_checked" if public == "enable" and arm_type == "a7lite" else sdk)
+    method = getattr(
+        cls.return_value,
+        "_enable_checked" if public == "enable" and arm_type == "a7lite" else sdk,
+    )
     if public.startswith("get_"):
         method.return_value = [0.0] * 7
     result = getattr(arm, public)(*args, **kwargs)

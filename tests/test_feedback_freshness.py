@@ -153,7 +153,9 @@ def test_invalid_feedback_suppresses_complete_message(node, fault):
 @pytest.mark.parametrize(
     "simulated,ros_step", [(False, 0.001), (True, 0.0), (True, 5.0), (True, -5.0)]
 )
-def test_consecutive_snapshots_preserve_subperiod_receive_times(node, simulated, ros_step):
+def test_consecutive_snapshots_preserve_subperiod_receive_times(
+    node, simulated, ros_step
+):
     node.test_clock.ros_time_is_active = simulated
     node.arm.read_feedback_health.return_value = sample(100.001_000_123, angle=0.1)
     advance(node, 0.005)
@@ -163,8 +165,10 @@ def test_consecutive_snapshots_preserve_subperiod_receive_times(node, simulated,
     advance(node, 0.001, ros_step)
     node._publish_state()
     published = [call.args[0] for call in node.state_pub.publish.call_args_list]
-    assert [(msg.header.stamp.sec, msg.header.stamp.nanosec, msg.position[0])
-            for msg in published] == [(100, 1_000_123, 0.1), (100, 4_000_123, 0.2)]
+    assert [
+        (msg.header.stamp.sec, msg.header.stamp.nanosec, msg.position[0])
+        for msg in published
+    ] == [(100, 1_000_123, 0.1), (100, 4_000_123, 0.2)]
     assert node._feedback_problem is None
 
 

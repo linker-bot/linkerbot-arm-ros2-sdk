@@ -824,7 +824,9 @@ class ArmNode(Node):
                     try:
                         self._close_connection()
                     except BaseException as cleanup_error:
-                        self.get_logger().error(f"Enable cleanup failed: {cleanup_error}")
+                        self.get_logger().error(
+                            f"Enable cleanup failed: {cleanup_error}"
+                        )
                 raise
         return f"{self.side} arm enabled"
 

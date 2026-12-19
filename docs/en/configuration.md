@@ -16,7 +16,7 @@ These are the repository's current YAML values, **not all node defaults**.
 | `feedback_timeout` | `0.5` | Maximum host reception age of feedback, seconds |
 | `cmd_timeout` | `6.0` | Time without accepted targets before slow-speed fallback, seconds |
 | `slow_max_velocity` | `0.5` | Startup, homing, and recovery speed, rad/s |
-| `normal_max_velocity` | `3.0` | Normal speed setting, rad/s |
+| `normal_max_velocity` | Unset | Normal speed in rad/s; defaults to 2.0 for H75 and 3.0 for other models |
 | `startup_delay` | `2.0` | Delay from the first accepted target to normal speed, seconds |
 | `filter_window` | `1` | Moving-average window; 1 disables smoothing |
 
@@ -68,7 +68,7 @@ Current launch files do not forward `world_frame` or `tcp_offset` from YAML. Set
 
 - `joint_state_hz`, `feedback_timeout`, and `cmd_timeout` must be finite and positive.
 - `startup_delay` must be finite and nonnegative; `filter_window` must be a positive integer.
-- `slow_max_velocity` is in `(0, 50]`, and `normal_max_velocity` in `[0, 50]` rad/s. Zero does not bypass the SDK's positive-speed requirement for motion.
+- H75 uses the SDK's default joint speed cap (currently 2.0 rad/s); other models retain the 50 rad/s ROS parameter bound. `slow_max_velocity` must be positive and `normal_max_velocity` may be zero. For H75, remove an existing `normal_max_velocity: 3.0` setting or set it to at most 2.0. With auto-discovery, each node validates against its detected model.
 - `position_kp` must be finite, nonnegative, and representable as float32. `tcp_offset` must contain three finite numbers.
 - Model, side, and frame must be valid; the interface name must be nonempty; startup switches must be booleans.
 

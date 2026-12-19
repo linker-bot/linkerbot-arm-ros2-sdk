@@ -115,11 +115,12 @@ def _arm_nodes(config, bindings, *, single):
         "feedback_timeout": float(config.get("feedback_timeout", 0.5)),
         "cmd_timeout": float(config.get("cmd_timeout", 6.0 if single else 3.0)),
         "slow_max_velocity": float(config.get("slow_max_velocity", 0.5)),
-        "normal_max_velocity": float(config.get("normal_max_velocity", 3.0)),
         "startup_delay": float(config.get("startup_delay", 2.0 if single else 6.0)),
         "filter_window": int(config.get("filter_window", 1 if single else 5)),
         "position_kp": float(config.get("position_kp", 20.0)),
     }
+    if "normal_max_velocity" in config:
+        params["normal_max_velocity"] = float(config["normal_max_velocity"])
     return [
         Node(
             package="linker_arm_ros2",

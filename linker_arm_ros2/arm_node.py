@@ -67,6 +67,12 @@ class ArmNode(Node):
     def _initialize(self):
         # ── 参数（由 arm_config.yaml 通过 launch 注入）──────────────
         self.declare_parameter("arm_type", "a7")
+        self.arm_type = self.get_parameter("arm_type").value
+        self._joint_speed_limit = 50.0
+        if isinstance(self.arm_type, str) and self.arm_type.lower() == "h75":
+            from linkerbot_arm.arm.h75 import H75MotorConfig
+
+            self._joint_speed_limit = H75MotorConfig().max_velocity
         self.declare_parameter("side", "left")
         self.declare_parameter("can_interface", "can0")
         self.declare_parameter(
@@ -77,12 +83,11 @@ class ArmNode(Node):
         self.declare_parameter("world_frame", "urdf")
         self.declare_parameter("tcp_offset", [0.0, 0.0, 0.0])
         self.declare_parameter("slow_max_velocity", 0.5)
-        self.declare_parameter("normal_max_velocity", 3.0)
+        self.declare_parameter("normal_max_velocity", min(3.0, self._joint_speed_limit))
         self.declare_parameter("startup_delay", 6.0)
         self.declare_parameter("filter_window", 5)
         self.declare_parameter("position_kp", 20.0)
 
-        self.arm_type = self.get_parameter("arm_type").value
         self.side = self.get_parameter("side").value
         self.can_interface = self.get_parameter("can_interface").value
         self.joint_state_hz = self.get_parameter("joint_state_hz").value
@@ -318,10 +323,11 @@ class ArmNode(Node):
         if finite("startup_delay", self.startup_delay) < 0:
             raise ValueError("startup_delay must be non-negative")
         # Homing needs positive speed for a nonzero return distance.
-        if not 0 < finite("slow_max_velocity", self.slow_max_velocity) <= 50:
-            raise ValueError("slow_max_velocity must be in (0, 50] rad/s")
-        if not 0 <= finite("normal_max_velocity", self.normal_max_velocity) <= 50:
-            raise ValueError("normal_max_velocity must be in [0, 50] rad/s")
+        limit = self._joint_speed_limit
+        if not 0 < finite("slow_max_velocity", self.slow_max_velocity) <= limit:
+            raise ValueError(f"slow_max_velocity must be in (0, {limit:g}] rad/s")
+        if not 0 <= finite("normal_max_velocity", self.normal_max_velocity) <= limit:
+            raise ValueError(f"normal_max_velocity must be in [0, {limit:g}] rad/s")
         kp = finite("position_kp", self.position_kp)
         if kp < 0:
             raise ValueError("position_kp must be non-negative")

@@ -19,6 +19,7 @@ from linker_arm_ros2.sdk_adapter import LinkerBotSDKAdapter
 
 # arm_node must bootstrap source SDK discovery before importing SDK classes.
 # isort: split
+from linkerbot_arm import ControlMode
 from linkerbot_arm._transport import can as sdk_can
 from linkerbot_arm.arm.a7.a7 import A7
 from linkerbot_arm.arm.a7.motor import A7Motor, SensorType
@@ -80,6 +81,8 @@ def ros_node(monkeypatch, wait_for_tasks):
     raw = A7.__new__(A7)
     raw._can_dispatcher = connection
     raw._motors = [A7Motor(mid, connection) for mid in range(61, 68)]
+    # The test bypasses drive setup and starts in a known, enabled PP state.
+    raw._control_mode = ControlMode.PP
     raw._motion_timer = MotionTimer()
     raw._closed = False
     raw._closing = False

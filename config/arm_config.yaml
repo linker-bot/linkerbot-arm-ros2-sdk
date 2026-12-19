@@ -18,6 +18,6 @@ feedback_timeout: 0.5    # 超时通信故障锁存、报错并请求停止 (秒
 joint_state_hz: 100.0       # SDK 七轴联合反馈的目标频率 (Hz)，可在线修改
 cmd_timeout: 6.0          # 无指令超时回退到慢速 (秒)
 slow_max_velocity: 0.5    # 慢速上限 (rad/s)
-normal_max_velocity: 3.0  # 正常速度上限 (rad/s)
+# normal_max_velocity: 1.0  # 可选；缺省按机型使用 2.0（H75）或 3.0（其他）rad/s
 startup_delay: 2.0        # 首次指令后多久切到正常速度 (秒)
 filter_window: 1          # 滑动平均滤波器窗口

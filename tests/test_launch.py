@@ -123,7 +123,6 @@ def test_dual_arm_launch_preserves_defaults_and_separate_channels(
             "feedback_timeout": 0.5,
             "cmd_timeout": 3.0,
             "slow_max_velocity": 0.5,
-            "normal_max_velocity": 3.0,
             "startup_delay": 6.0,
             "filter_window": 5,
             "position_kp": 20.0,

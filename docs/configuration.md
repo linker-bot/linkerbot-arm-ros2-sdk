@@ -16,7 +16,7 @@ launch 从安装空间的 `config/arm_config.yaml` 读取配置。修改源码�
 | `feedback_timeout` | `0.5` | 反馈最大主机接收年龄，秒 |
 | `cmd_timeout` | `6.0` | 无有效目标后的慢速回退时间，秒 |
 | `slow_max_velocity` | `0.5` | 启动、回零与恢复速度，rad/s |
-| `normal_max_velocity` | `3.0` | 正常速度配置，rad/s |
+| `normal_max_velocity` | 未设置 | 正常速度，rad/s；省略时 H75 为 2.0，其他型号为 3.0 |
 | `startup_delay` | `2.0` | 首次有效目标后切正常速度的延时，秒 |
 | `filter_window` | `1` | 滑动平均窗口；1 表示不平滑 |
 
@@ -68,7 +68,7 @@ ros2 run linker_arm_ros2 arm_node --ros-args \
 
 - `joint_state_hz`、`feedback_timeout`、`cmd_timeout` 必须为有限正数。
 - `startup_delay` 为有限非负数，`filter_window` 为正整数。
-- `slow_max_velocity` 范围 `(0, 50]`，`normal_max_velocity` 范围 `[0, 50]` rad/s。设为零不代替 SDK 对运动所需正速度的检查。
+- H75 使用 SDK 默认关节速度上限（当前 2.0 rad/s）；其他型号的 ROS 参数上限仍为 50 rad/s。`slow_max_velocity` 必须为正，`normal_max_velocity` 可以为零。旧 H75 配置若显式填了 `normal_max_velocity: 3.0`，请改为不超过 2.0 或删除该项。选用自动发现时，节点分别按实际发现的机型校验。
 - `position_kp` 为可编码为 float32 的有限非负数；`tcp_offset` 必须包含三个有限数值。
 - 型号、侧别、坐标系必须合法，接口名不得为空，启动开关须为布尔值。
 

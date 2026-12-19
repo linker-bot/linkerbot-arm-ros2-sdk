@@ -131,12 +131,11 @@ def wait_until(predicate, timeout=3):
 
 
 def drain(connection):
-    wait_until(
-        lambda: (
-            connection._tx.get_health().pending_fifo == 0
-            and connection._tx.get_health().in_flight_frames == 0
-        )
-    )
+    def idle():
+        health = connection._tx.get_health()
+        return health.pending_total == 0 and not health.in_flight
+
+    wait_until(idle)
 
 
 def call_service(node, name):
@@ -181,6 +180,10 @@ def test_new_target_supersedes_pending_before_physical_send(
     node._cmd_callback(pending)
     release.set()
     node.wait_for_tasks()
+    # This test covers a pending ROS command during speed configuration.
+    # Start the first group before testing the next command; an unstarted
+    # SDK group can instead be replaced under the streaming contract.
+    drain(connection)
 
     command(node, 0.6)
     node._control_loop()

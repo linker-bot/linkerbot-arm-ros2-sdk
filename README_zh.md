@@ -12,7 +12,7 @@
 
 完整说明见[开发者使用手册](docs/environment_setup.md)，包含配置、生命周期服务、反馈时间戳、标定、故障排查及[Docker 验证](docs/testing.md)。
 
-ROS 2 的 Python 模块为 `linker_arm_ros2`。按[依赖清单](requirements/source-versions.txt)安装 Arm 1.0.1 和 Transport 1.0.1。节点启动只连接并轮询；按需调用独立的 `enable` 和 `home` 服务。
+ROS 2 的 Python 模块为 `linker_arm_ros2`。按[依赖清单](requirements/source-versions.txt)安装锁定的公开 Arm SDK 提交和 Transport 1.0.1。节点启动只连接并轮询；按需调用独立的 `enable` 和 `home` 服务。
 
 ## P7 控制与反馈
 

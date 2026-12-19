@@ -30,7 +30,9 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p pytest_timeout tests
 ```bash
 cd ~/linkerbot_ws/src/linkerbot-arm-ros2
 mkdir -p ../arm-docker-deps
-git clone --branch 1.0.1 https://github.com/linker-bot/linkerbot-arm-python-sdk.git ../arm-docker-deps/sdk
+git clone https://github.com/linker-bot/linkerbot-arm-python-sdk.git ../arm-docker-deps/sdk
+ARM_SDK_REVISION=$(sed -n 's/^linkerbot-arm @ .*@//p' requirements/source-versions.txt)
+git -C ../arm-docker-deps/sdk checkout --detach "$ARM_SDK_REVISION"
 git clone --branch 1.0.1 https://github.com/linker-bot/linkerbot-transport.git ../arm-docker-deps/transport
 bash docker/verify.sh humble ../arm-docker-deps/sdk ../arm-docker-deps/transport
 bash docker/verify.sh jazzy ../arm-docker-deps/sdk ../arm-docker-deps/transport
@@ -38,7 +40,7 @@ bash docker/verify.sh jazzy ../arm-docker-deps/sdk ../arm-docker-deps/transport
 
 测试容器无网络、设备透传或端口映射。默认结果位于 `docker/results/<发行版>/`；第四个参数可指定目录。记录源码提交和修改、构建/测试日志、JUnit XML 与 colcon 结果。失败返回非零退出码；临时容器和构建目录自动清理，镜像保留。
 
-需要重新获取 APT 层时，在命令前设置 `ARM_DOCKER_NO_CACHE=1`。SDK 和 Transport 使用与清单相同的正式标签。
+需要重新获取 APT 层时，在命令前设置 `ARM_DOCKER_NO_CACHE=1`。SDK 使用清单锁定的公开提交，Transport 使用清单指定的正式标签。
 
 ## 验证范围
 

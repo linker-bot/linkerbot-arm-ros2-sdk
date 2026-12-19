@@ -30,7 +30,9 @@ The host needs access to the Docker daemon. Image building needs APT/PyPI networ
 ```bash
 cd ~/linkerbot_ws/src/linkerbot-arm-ros2
 mkdir -p ../arm-docker-deps
-git clone --branch 1.0.1 https://github.com/linker-bot/linkerbot-arm-python-sdk.git ../arm-docker-deps/sdk
+git clone https://github.com/linker-bot/linkerbot-arm-python-sdk.git ../arm-docker-deps/sdk
+ARM_SDK_REVISION=$(sed -n 's/^linkerbot-arm @ .*@//p' requirements/source-versions.txt)
+git -C ../arm-docker-deps/sdk checkout --detach "$ARM_SDK_REVISION"
 git clone --branch 1.0.1 https://github.com/linker-bot/linkerbot-transport.git ../arm-docker-deps/transport
 bash docker/verify.sh humble ../arm-docker-deps/sdk ../arm-docker-deps/transport
 bash docker/verify.sh jazzy ../arm-docker-deps/sdk ../arm-docker-deps/transport
@@ -38,7 +40,7 @@ bash docker/verify.sh jazzy ../arm-docker-deps/sdk ../arm-docker-deps/transport
 
 Test containers use no network, device passthrough, or published ports. Results default to `docker/results/<distribution>/`; the fourth argument selects another directory. They include source commits and changes, build/test logs, JUnit XML, and colcon results. Failures return a nonzero exit code. Temporary containers and build contexts are removed automatically; images are retained.
 
-Set `ARM_DOCKER_NO_CACHE=1` before the command when APT layers need refreshing. Use the SDK and Transport source commits pinned in the manifest.
+Set `ARM_DOCKER_NO_CACHE=1` before the command when APT layers need refreshing. Use the public SDK commit and the Transport release pinned in the manifest.
 
 ## Scope of Validation
 

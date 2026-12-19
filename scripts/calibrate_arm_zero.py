@@ -233,14 +233,21 @@ def close_arm_quietly(arm) -> None:
 
 
 def calibrate_zero_arm(
-    side: str, arm, *, joint_wait_s: float, flash_wait_s: float
+    side: str, arm, *, arm_type: str, joint_wait_s: float, flash_wait_s: float
 ) -> None:
     """Calibrate each motor with spacing so every CAN command can be processed."""
     print(f"[{side}] 逐关节写入零位标定，joint_wait={joint_wait_s:.2f}s")
-    try:
+    if arm_type == "a7lite":
+        if not callable(getattr(arm, "_enable_checked", None)):
+            raise RuntimeError("A7 Lite 零位标定需要配套 SDK 的使能状态读回支持")
+        # The Lite SDK verifies all drives are stopped before its Type4 clear.
+        # Failure must stop the calibration before any zero/Flash writes.
         arm.reset_error()
-    except Exception as exc:
-        print(f"[{side}] reset_error 异常，继续标定: {exc}")
+    else:
+        try:
+            arm.reset_error()
+        except Exception as exc:
+            print(f"[{side}] reset_error 异常，继续标定: {exc}")
     time.sleep(0.2)
 
     motors = getattr(arm, "_motors", None)
@@ -284,6 +291,7 @@ def calibrate_side(
         calibrate_zero_arm(
             side,
             arm,
+            arm_type=arm_type,
             joint_wait_s=args.calibrate_joint_wait,
             flash_wait_s=args.flash_wait,
         )

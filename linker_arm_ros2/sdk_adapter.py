@@ -4,9 +4,10 @@
 SDK discovery is shared with standalone tools through sdk_loader.
 """
 
+from collections.abc import Callable
 from typing import Literal
 
-from .arm_protocol import ArmProtocol
+from .arm_protocol import ArmProtocol, EnableRollbackUnconfirmed
 from .sdk_loader import SDK_ENV_VAR as _SDK_ENV_VAR  # noqa: F401
 from .sdk_loader import ensure_sdk_importable as _ensure_sdk_importable  # noqa: F401
 from .sdk_loader import find_sdk_source as _find_sdk_source  # noqa: F401
@@ -15,6 +16,9 @@ from .sdk_loader import load_sdk
 _sdk = load_sdk()
 A7, A7lite, P7 = _sdk.A7, _sdk.A7lite, _sdk.P7
 H75 = getattr(_sdk, "H75", None)
+_SDK_ENABLE_ROLLBACK_UNCONFIRMED = getattr(
+    getattr(_sdk, "exceptions", None), "_EnableRollbackUnconfirmed", ()
+)
 
 _ARM_CLASSES: dict[str, type | None] = {
     "a7": A7,
@@ -84,12 +88,40 @@ class LinkerBotSDKAdapter(ArmProtocol):
     # ── 生命周期 ─────────────────────────────────────────────────
 
     def enable(self) -> None:
-        self._arm.enable()
+        checked = self.checked_enable
+        if checked is None:
+            self._arm.enable()
+        else:
+            checked()
+
+    @property
+    def checked_enable(self) -> Callable[[], bool] | None:
+        if self._arm_type in ("a7lite", "h75"):
+            return self._enable_with_readback
+        return None
+
+    def _require_checked_sdk(self) -> Callable[[], bool]:
+        enable = getattr(self._arm, "_enable_checked", None)
+        if not callable(enable):
+            raise RuntimeError(
+                f"{self._arm_type} requires the paired SDK with checked lifecycle "
+                "support; see docs/INSTALLATION.md"
+            )
+        return enable
+
+    def _enable_with_readback(self) -> bool:
+        enable = self._require_checked_sdk()
+        try:
+            return enable()
+        except _SDK_ENABLE_ROLLBACK_UNCONFIRMED as error:
+            raise EnableRollbackUnconfirmed(str(error)) from error
 
     def disable(self) -> None:
         self._arm.disable()
 
     def reset_error(self) -> None:
+        if self._arm_type == "a7lite":
+            self._require_checked_sdk()
         self._arm.reset_error()
 
     # ── 运动控制 ─────────────────────────────────────────────────
@@ -157,6 +189,8 @@ class LinkerBotSDKAdapter(ArmProtocol):
     # ── 标定 ─────────────────────────────────────────────────────
 
     def calibrate_zero(self) -> None:
+        if self._arm_type == "a7lite":
+            self._require_checked_sdk()
         self._arm.calibrate_zero()
 
     # ── 资源释放 ─────────────────────────────────────────────────

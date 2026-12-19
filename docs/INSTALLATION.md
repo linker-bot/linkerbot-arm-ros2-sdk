@@ -46,6 +46,8 @@ python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
 python -m pip check
 ```
 
+H75 和 A7 Lite 的 `enable` 需要上述清单指定的 SDK 支持使能状态读回。如果环境仍加载旧 SDK，节点会拒绝这两款的 `enable`，以及 A7 Lite 的 `reset_error` 和 `calibrate_zero`。遇到该情况请按清单重新安装配套 SDK。
+
 ## 5. 构建 ROS2 包
 
 ```bash

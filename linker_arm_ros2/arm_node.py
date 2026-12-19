@@ -20,7 +20,7 @@ from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
 from linker_arm_ros2.arm_factory import create_arm
-from linker_arm_ros2.arm_protocol import ArmProtocol
+from linker_arm_ros2.arm_protocol import ArmProtocol, EnableRollbackUnconfirmed
 from linker_arm_ros2.feedback_clock import FeedbackClock
 from linker_arm_ros2.lifecycle_tasks import LifecycleTasks, TaskCancelled
 
@@ -792,13 +792,50 @@ class ArmNode(Node):
     def _enable(self, cancel):
         with self._command_lock:
             self._check_task(cancel)
-            if self.enabled:
+            checked = getattr(self.arm, "checked_enable", None)
+            if checked is not None:
+                try:
+                    started = checked()
+                except BaseException as error:
+                    # No arm-wide cleanup: the SDK already rolled back exactly
+                    # the drives it touched. Keep shutdown cleanup armed if needed.
+                    uncertain = isinstance(error, EnableRollbackUnconfirmed)
+                    self._may_be_enabled |= self.enabled or uncertain
+                    self._halted |= uncertain
+                    self.enabled = False
+                    self._discard_command_subscription()
+                    self._reset_command_state()
+                    raise
+                if not started:
+                    if not self.enabled:
+                        self._discard_command_subscription()
+                        self._reset_command_state()
+                    self.enabled = self._may_be_enabled = True
+                    if not self._halted:
+                        self._open_command_subscription()
+                    return f"{self.side} arm already enabled"
+                self._discard_command_subscription()
+                self._reset_command_state()
+            elif self.enabled:
                 return f"{self.side} arm already enabled"
-            # Track partial enable so an error still triggers driver cleanup.
+
+            # Only the legacy enable path and a confirmed new activation can
+            # reach cleanup here. No configuration writes on a checked no-op.
             self._may_be_enabled = True
-            self.arm.enable()
-            self.enabled = True
-            self._apply_position_kps()
+            try:
+                if checked is None:
+                    self.arm.enable()
+                self.enabled = True
+                self._apply_position_kps()
+                if checked is not None and not self._halted:
+                    self._open_command_subscription()
+            except BaseException:
+                if not cancel.is_set():
+                    try:
+                        self._close_connection()
+                    except BaseException as cleanup_error:
+                        self.get_logger().error(f"Enable cleanup failed: {cleanup_error}")
+                raise
         return f"{self.side} arm enabled"
 
     def _calibrate(self, cancel):
@@ -832,15 +869,7 @@ class ArmNode(Node):
                     )
                 # Explicit re-enable prepares a measured hold. Preserve the
                 # ROS and SDK stop latches until a separate resume succeeds.
-            try:
-                return self._enable(cancel)
-            except BaseException:
-                if not cancel.is_set():
-                    try:
-                        self._close_connection()
-                    except BaseException:
-                        pass  # Keep the enable failure as the service response.
-                raise
+            return self._enable(cancel)
 
         return await self._service_task(response, enable)
 
@@ -927,7 +956,14 @@ class ArmNode(Node):
 
     async def _srv_reset_error(self, request, response):
         def reset(cancel):
-            self._task_call(cancel, self.arm.reset_error)
+            with self._command_lock:
+                self._check_task(cancel)
+                self.arm.reset_error()
+                if self.arm_type.lower() == "a7lite":
+                    # The checked SDK only clears confirmed stopped drives.
+                    self.enabled = self._may_be_enabled = False
+                    self._discard_command_subscription()
+                    self._reset_command_state()
             return f"{self.side} arm errors reset"
 
         return await self._service_task(response, reset)

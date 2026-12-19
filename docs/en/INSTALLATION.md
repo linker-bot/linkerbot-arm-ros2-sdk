@@ -46,6 +46,8 @@ python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
 python -m pip check
 ```
 
+H75 and A7 Lite `enable` require drive-state readback from the pinned SDK. A node that loads an older SDK rejects `enable` for these two models, plus `reset_error` and `calibrate_zero` on A7 Lite. Reinstall the paired SDK using the source manifest in that case.
+
 ## 5. Build the ROS2 Package
 
 ```bash

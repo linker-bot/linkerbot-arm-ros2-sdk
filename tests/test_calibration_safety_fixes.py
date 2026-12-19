@@ -104,6 +104,21 @@ def test_zero_verification_requires_valid_tolerance(tool, tolerance):
         )
 
 
+def test_lite_clear_rejection_aborts_before_zero_writes(tool):
+    calibration = tool("calibrate_arm_zero")
+    drive = Mock()
+    arm = SimpleNamespace(
+        _motors=[drive] * 7,
+        _enable_checked=Mock(),
+        reset_error=Mock(side_effect=RuntimeError("drive state unknown")),
+    )
+    with pytest.raises(RuntimeError, match="drive state unknown"):
+        calibration.calibrate_zero_arm(
+            "left", arm, arm_type="a7lite", joint_wait_s=0.03, flash_wait_s=0.2
+        )
+    drive.calibrate_zero.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "option,value",
     [

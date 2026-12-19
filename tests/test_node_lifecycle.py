@@ -14,6 +14,7 @@ from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
 from linker_arm_ros2 import arm_node
+from linker_arm_ros2.arm_protocol import EnableRollbackUnconfirmed
 
 
 class FakeArm:
@@ -191,6 +192,66 @@ def test_enable_failure_after_partial_enable_disables_and_closes(context, stage)
         node.destroy_node()
         executor.shutdown()
     assert sdk.calls.count("close") == 1
+
+
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_checked_enable_failure_does_not_disable_or_close(context, uncertain):
+    sdk = context
+    failure = EnableRollbackUnconfirmed if uncertain else RuntimeError
+    sdk.checked_enable = Mock(side_effect=failure("joint state not confirmed"))
+    node = arm_node.ArmNode()
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    try:
+        enable = node.create_client(Trigger, "/arm_node/enable")
+        future = enable.call_async(Trigger.Request())
+        spin_until(executor, future.done)
+        assert not future.result().success
+        assert "joint state not confirmed" in future.result().message
+        assert not node.enabled and node._may_be_enabled is uncertain
+        assert not node._connection_closed and not sdk.calls
+        if not uncertain:
+            # Feedback/state rejection is retryable on the same connection.
+            sdk.checked_enable.side_effect = None
+            sdk.checked_enable.return_value = False
+            future = enable.call_async(Trigger.Request())
+            spin_until(executor, future.done)
+            assert future.result().success and node.enabled
+            assert not sdk.calls  # no gain changes, home, or additional enable
+    finally:
+        node.destroy_node()
+        executor.shutdown()
+    assert sdk.calls == ["disable", "close"]
+
+
+def test_lite_reset_then_enable_does_not_trust_stale_node_state(context):
+    sdk = context
+    sdk.reset_error = Mock(side_effect=RuntimeError("disable before reset"))
+    sdk.checked_enable = Mock(return_value=True)
+    node = arm_node.ArmNode()
+    node.enabled = node._may_be_enabled = True
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    try:
+        reset = node.create_client(Trigger, "/arm_node/reset_error")
+        future = reset.call_async(Trigger.Request())
+        spin_until(executor, future.done)
+        assert not future.result().success and node.enabled and not sdk.calls
+
+        sdk.reset_error.side_effect = None  # drives are now confirmed stopped
+        future = reset.call_async(Trigger.Request())
+        spin_until(executor, future.done)
+        assert future.result().success and not node.enabled and not node._may_be_enabled
+        assert node.cmd_sub is None
+        enable = node.create_client(Trigger, "/arm_node/enable")
+        future = enable.call_async(Trigger.Request())
+        spin_until(executor, future.done)
+        assert future.result().success and node.enabled and node.cmd_sub is not None
+        sdk.checked_enable.assert_called_once_with()
+        assert sdk.calls == ["kp"]
+    finally:
+        node.destroy_node()
+        executor.shutdown()
 
 
 def _wait_future(future):

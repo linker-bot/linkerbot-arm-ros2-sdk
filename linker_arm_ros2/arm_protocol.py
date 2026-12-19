@@ -19,6 +19,11 @@
 
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+
+
+class EnableRollbackUnconfirmed(RuntimeError):
+    """The adapter attempted enable but cannot confirm that its rollback succeeded."""
 
 
 class ArmProtocol(ABC):
@@ -33,6 +38,15 @@ class ArmProtocol(ABC):
     @abstractmethod
     def enable(self) -> None:
         """使能所有关节电机，准备接收运动指令。"""
+
+    @property
+    def checked_enable(self) -> Callable[[], bool] | None:
+        """Optional enable callable: True for new enable, False for read-only success.
+
+        A checked adapter owns rollback. It raises EnableRollbackUnconfirmed
+        if enabling was attempted and a drive may still be enabled.
+        """
+        return None
 
     @abstractmethod
     def disable(self) -> None:

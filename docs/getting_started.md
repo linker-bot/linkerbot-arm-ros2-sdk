@@ -2,7 +2,7 @@
 
 ## 1. 准备 CAN 接口
 
-A7、A7 Lite、P7 使用经典 CAN，通信速率为 1 Mbit/s。Linux 需先安装适配器驱动并确认系统提供 `can0` 等 SocketCAN 接口，再配置：
+A7、A7 Lite、P7、H75、H75 Pro 使用经典 CAN，通信速率为 1 Mbit/s。Linux 需先安装适配器驱动并确认系统提供 `can0` 等 SocketCAN 接口，再配置：
 
 ```bash
 sudo ip link set can0 down
@@ -20,13 +20,13 @@ ip -details link show can0
 编辑 `~/linkerbot_ws/src/linkerbot-arm-ros2/config/arm_config.yaml`。首次单臂连接示例：
 
 ```yaml
-arm_type: "a7lite"  # a7 | a7lite | p7
+arm_type: "a7lite"  # a7 | a7lite | p7 | h75 | h75_pro
 calibrate_zero: false
 left_arm: "can0"
 right_arm: "can1"
 ```
 
-按实际连接修改这些字段。启动只开启轮询，随后用 `enable` 服务使能；需要回零时调用 `home`。
+按实际连接修改这些字段。H75 Pro 须[手动选型并使用配套的 PP 控制构建](configuration.md#h75-pro)。启动只开启轮询，随后用 `enable` 服务使能；需要回零时调用 `home`。
 
 launch 读取安装空间中的配置。修改后重新构建，保证启动时使用新文件：
 
@@ -39,17 +39,17 @@ cat install/linker_arm_ros2/share/linker_arm_ros2/config/arm_config.yaml
 
 ## 3. 启动单臂或双臂
 
-在已[激活 ROS 和 venv](INSTALLATION.md#新终端使用)的终端运行：
+在已[激活 ROS 和 venv](INSTALLATION.md#新终端使用)的终端，用 venv 的 `python` 执行 `ros2`。直接调用系统的 `ros2` 会用系统 Python，在自动发现时可能找不到 venv 中的 SDK。
 
 ```bash
 # 左臂
-ros2 launch linker_arm_ros2 single_arm.launch.py
+python "$(command -v ros2)" launch linker_arm_ros2 single_arm.launch.py
 # 右臂：在另一次启动时使用
-ros2 launch linker_arm_ros2 single_arm.launch.py side:=right
+python "$(command -v ros2)" launch linker_arm_ros2 single_arm.launch.py side:=right
 # 双臂：替代上述单臂启动
-ros2 launch linker_arm_ros2 dual_arm.launch.py
+python "$(command -v ros2)" launch linker_arm_ros2 dual_arm.launch.py
 # 自动发现：需要配套 Arm SDK；可替代上述手动启动方式
-ros2 launch linker_arm_ros2 discover_arms.launch.py
+python "$(command -v ros2)" launch linker_arm_ros2 discover_arms.launch.py
 ```
 
 选择其中一种启动方式，同一机械臂只运行一个控制进程。手动启动从 YAML 读取机型和接口；[自动发现](configuration.md#can-自动发现)只扫描已启用的 CAN 接口，可启动单臂或不同型号的多台机械臂。

@@ -38,15 +38,72 @@ SDK 构造机械臂时需要 Pinocchio，即使只做关节控制也不能省略
 
 <a id="paired-sdk"></a>
 
-按清单安装锁定的公开 Arm SDK 提交和 Transport 1.0.1。使用 `--force-reinstall` 确保已有的同版本 Arm 包也会换成清单指定的源码。
+## 4. 安装配套 SDK
+
+当前开发分支要求同一批构建的 **linkerbot-arm==2.1.0** 和 **linkerbot-transport[can]==2.1.0**。请选择以下一种安装方式。请从项目构建产物取得配套包，不能假定公共包索引已有这批构建。
+
+<a id="sdk-2-wheels"></a>
+
+### 安装配套的本地 wheel
+
+使用同一批构建的 Arm SDK 与含 **Arm C++ 绑定**的完整 Transport wheel。Transport wheel 的 Python ABI 和 CPU 架构必须与当前 ROS 环境一致；Humble 用 `cp310`，Jazzy 用 `cp312`。继续使用 ROS APT 的 Pinocchio，不额外安装 `[kinetix]`。把下面两个路径换成实际文件：
 
 ```bash
-python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"
+ARM_SDK_WHEEL=/path/to/linkerbot_arm-2.1.0-py3-none-any.whl
+TRANSPORT_WHEEL=/path/to/linkerbot_transport-2.1.0-cp312-cp312-linux_x86_64.whl  # Jazzy x86_64
+python -m pip install -c "$ARM_CONSTRAINTS" "$ARM_SDK_WHEEL" "$TRANSPORT_WHEEL"
 python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
 python -m pip check
 ```
 
-H75 和 A7 Lite 的 `enable` 需要上述清单指定的 SDK 支持使能状态读回。如果环境仍加载旧 SDK，节点会拒绝这两款的 `enable`，以及 A7 Lite 的 `reset_error` 和 `calibrate_zero`。遇到该情况请按清单重新安装配套 SDK。
+预检在不打开 CAN 的情况下检查 A7 Lite 七轴 MIT 编解码、H75 Pro 控制能力和十个 URDF。H75 Pro 须显式指定 `arm_type: h75_pro`，自动发现将 H75 系列识别为 `h75`。
+
+Pro 需要同时包含 PP、速度曲线、清错和驱动标零的配套包。同版本旧 wheel 已安装时，可在上面的安装命令中加 `--force-reinstall`。以环境检查结果为准，仅比较版本号不足以确认原生功能。
+
+同一环境还运行 Hand ROS 2 或 Web 时，在上面的同一条 pip 命令中加上同批构建的 Hand SDK wheel，并选用同时含 Arm 和 Hand 绑定的完整 Transport wheel。
+
+<a id="sdk-source"></a>
+
+### 从固定源码构建（可选）
+
+完整 Transport 扩展需要三套 C++ 源码，包含共用的 Hand 绑定。以下命令使用[源码清单](../requirements/source-versions.txt)中的 GitHub 提交；示例目录须尚不存在。已安装配套 wheel 时跳过本节。
+
+```bash
+sudo apt install git g++ make python3-dev
+deps="$HOME/linkerbot-deps"
+manifest="$ARM_ROS_SOURCE/requirements/source-versions.txt"
+mkdir -p "$deps"
+for repo in linkerbot-transport-cpp linkerbot-hand-cpp-sdk linkerbot-arm-cpp-sdk; do
+  revision=$(sed -n "s/^# LINKERBOT_.*=$repo@//p" "$manifest")
+  git clone "https://github.com/linker-bot/$repo.git" "$deps/$repo"
+  git -C "$deps/$repo" checkout --detach "$revision"
+done
+export LINKERBOT_TRANSPORT_CPP="$deps/linkerbot-transport-cpp"
+export LINKERBOT_HAND_CPP="$deps/linkerbot-hand-cpp-sdk"
+export LINKERBOT_ARM_CPP="$deps/linkerbot-arm-cpp-sdk"
+```
+
+使用清单安装两个 Python 包。修改 C++ 后需重新构建 Transport。
+
+```bash
+python -m pip install --no-cache-dir --force-reinstall -c "$ARM_CONSTRAINTS" -r "$manifest"
+python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
+python -m pip check
+```
+
+也可改用 HTTPS 可编辑安装（与上一条安装命令二选一）：
+
+```bash
+git clone https://github.com/linker-bot/linkerbot-transport.git "$deps/linkerbot-transport"
+git clone https://github.com/linker-bot/linkerbot-arm-python-sdk.git "$deps/linkerbot-arm-python-sdk"
+TRANSPORT_SOURCE_COMMIT=$(sed -n 's/^linkerbot-transport\[can\] @ .*@//p' "$manifest")
+ARM_SOURCE_COMMIT=$(sed -n 's/^linkerbot-arm @ .*@//p' "$manifest")
+git -C "$deps/linkerbot-transport" checkout --detach "$TRANSPORT_SOURCE_COMMIT"
+git -C "$deps/linkerbot-arm-python-sdk" checkout --detach "$ARM_SOURCE_COMMIT"
+python -m pip install -c "$ARM_CONSTRAINTS" -e "$deps/linkerbot-transport[can]" -e "$deps/linkerbot-arm-python-sdk"
+python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
+python -m pip check
+```
 
 ## 5. 构建 ROS2 包
 
@@ -57,9 +114,10 @@ head -n 1 install/linker_arm_ros2/lib/linker_arm_ros2/arm_node
 python -c "import sys; print(sys.executable)"
 source install/setup.bash
 python "$(command -v ros2)" pkg prefix linker_arm_ros2
+python "$(command -v ros2)" launch linker_arm_ros2 discover_arms.launch.py --show-args
 ```
 
-生成节点首行应指向当前 venv。激活 venv 不会改变 `/usr/bin/colcon` 的解释器，所以使用当前 `python` 执行其入口。构建不会替你安装配套 SDK。
+生成节点首行应指向当前 venv。激活 venv 不会改变系统 `colcon` 和 `ros2` 命令自带的解释器路径，所以上述命令显式使用当前 `python`。`--show-args` 只读取启动参数，不打开 CAN。构建不会替你安装配套 SDK。
 
 ## 新终端使用
 

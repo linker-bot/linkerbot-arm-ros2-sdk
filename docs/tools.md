@@ -19,7 +19,7 @@ cat scripts/can_config.yaml
 
 ## ROS2 零位服务
 
-节点支持 A7、A7 Lite、P7 的零位服务。确认失能与物理零位后调用[calibrate_zero](services.md#zero-calibration)。该服务保存零位，不执行独立工具的交互确认和重连验证。
+节点支持 A7、A7 Lite、P7、H75 和 H75 Pro 的零位服务。确认失能与物理零位后调用[calibrate_zero](services.md#zero-calibration)。该服务保存零位，不执行独立工具的交互确认和重连验证。
 
 <a id="zero-calibration"></a>
 

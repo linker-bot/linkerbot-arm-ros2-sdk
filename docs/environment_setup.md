@@ -1,10 +1,10 @@
 # 机械臂 ROS2 使用手册
 
-`linker_arm_ros2` 将机械臂 Python SDK 接入 ROS2，提供七关节目标话题、关节状态话题和生命周期服务。支持 A7、A7 Lite、P7 的左臂与右臂。
+`linker_arm_ros2` 将机械臂 Python SDK 接入 ROS2，提供七关节目标话题、关节状态话题和生命周期服务。支持 A7、A7 Lite、P7、H75、H75 Pro 的左臂与右臂。
 
 ## 快速开始
 
-[安装与构建](INSTALLATION.md)：选择 Humble 或 Jazzy，安装 SDK 和 Transport 的最新 `main` 分支，构建 ROS2 包。完成后先连接设备，再按型号阅读设备功能。
+[安装与构建](INSTALLATION.md)：选择 Humble 或 Jazzy，安装配套 SDK，构建 ROS2 包。完成后先连接设备，再按型号阅读设备功能。
 
 首次使用前请确认型号、左右臂和 CAN 接口。节点启动只开启反馈轮询；[入门示例](getting_started.md)说明如何显式使能及回零。
 
@@ -40,14 +40,14 @@
 - [生命周期服务](services.md)：使能、失能、回零、软件停止、错误重置和标定。
 - [反馈有效性](feedback.md)：数据暂停、恢复和 `header.stamp` 的含义。
 
-ROS2 当前不支持 H75，也没有暴露 SDK 的全部控制模式或笛卡尔运动学接口。
+H75 Pro 须[手动指定机型](configuration.md#h75-pro)。ROS2 提供关节控制，未暴露 SDK 的全部控制模式或笛卡尔运动学接口。
 
 ## 补充说明
 
 - [标定与诊断工具](tools.md)：CAN 检测、零位标定及 SDK 生命周期检查。
 - [测试与 Docker 验证](testing.md)：无硬件检查、Humble/Jazzy 测试和验证范围。
 - [故障排查](troubleshooting.md)：安装、启动、数据读取和控制问题。
-- [更新源码](sdk_update.md)：更新 ROS2、SDK 和 Transport 的 `main` 分支。
+- [更新源码](sdk_update.md)：更新 ROS2、配套 SDK 和 transport。
 
 ### 项目名称
 

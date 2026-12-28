@@ -19,7 +19,7 @@ The detector enumerates interfaces, attempts to bring inactive interfaces up at 
 
 ## ROS2 Zero Service
 
-The node supports the zero-calibration service for A7, A7 Lite, and P7. After confirming that the arm is disabled and physically at zero, call [calibrate_zero](services.md#zero-calibration). This service stores zero without the standalone tool's interactive confirmation or reconnection verification.
+The node supports the zero-calibration service for A7, A7 Lite, P7, H75, and H75 Pro. After confirming that the arm is disabled and physically at zero, call [calibrate_zero](services.md#zero-calibration). This service stores zero without the standalone tool's interactive confirmation or reconnection verification.
 
 <a id="zero-calibration"></a>
 

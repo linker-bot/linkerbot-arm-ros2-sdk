@@ -9,7 +9,7 @@
 | `/left_arm_joint_control` | Node receives left-arm targets | `sensor_msgs/msg/JointState` |
 | `/right_arm_joint_control` | Node receives right-arm targets | `sensor_msgs/msg/JointState` |
 
-These are the default full paths without a namespace. Topic names are relative, so namespaces and remapping change them. Publishers and subscribers use ROS default reliable, volatile QoS with depth 10.
+These are the default full paths without a namespace. Topic names are relative, so namespaces and remapping change them. Both use reliable, volatile QoS. The state publisher has depth 10 and the target subscription keeps only the latest command (depth 1).
 
 ## Joint Order and Units
 
@@ -39,13 +39,17 @@ Control uses only fixed-order `position`. `header.stamp`, `velocity`, and `effor
 
 ## Speed and Filtering
 
-The node configures every joint to slow speed before the first target. `startup_delay` starts when the SDK accepts the first target, followed by the normal-speed setting. After `cmd_timeout` without an accepted target, the node returns to slow speed and resets filtering; the next target starts a new startup phase.
+Both H75 variants use PP in ROS, with drive profiles set by the SDK. The common speed for H75 Pro is bounded by J3 and J4 at 1.83 rad/s. Direct SDK calls still default to CSP for Pro; ROS explicitly selects PP.
+
+Command timeouts, speed transitions and maintenance use a steady clock, so pausing or resetting `/clock` does not extend a target’s lifetime. The node configures every joint to slow speed before the first target. `startup_delay` starts when the SDK accepts the first target, followed by the normal-speed setting. After `cmd_timeout` without an accepted target, the node returns to slow speed and resets filtering; the next target starts a new startup phase.
 
 Command timeout changes the speed mode; it **does not automatically stop or disable the arm**. Use the [stop service](services.md#stop-and-resume) when stopping is required.
 
 Speed configuration waits for physical send receipts in a worker, allowing the executor to continue processing feedback and services. Only the latest valid target is retained during configuration. Replaced targets do not enter filter history, and pending targets are dropped when their monotonic host age reaches `cmd_timeout`. Once a newer target is accepted, an older pending target is not replayed. Targets are not admitted during other lifecycle tasks.
 
-After partial speed-configuration failure, all joints must recover slow speed before another target is admitted. Filtering commits only SDK-accepted targets; stopping, successful homing, and timeout recovery clear the window. P7 streaming also applies SDK velocity/acceleration limits; its first frame holds measured position, and repeated input is needed to advance subsequent targets.
+H75 Pro may need to refresh drive status before admitting a target. The node submits it in the background, keeps only the latest pending target and passes the remaining `cmd_timeout` budget to the SDK. Homing does not inherit this stream deadline.
+
+After partial speed-configuration failure, all joints must recover slow speed before another target is admitted. Retry delays increase from 50 ms to 1 s. Retries stop when commands expire. A new target still requires successful slow-speed setup. Filtering commits only SDK-accepted targets; stopping, successful homing, and timeout recovery clear the window. P7 streaming also applies SDK velocity/acceleration limits; its first frame holds measured position, and repeated input is needed to advance subsequent targets.
 
 ## Receiving State
 
@@ -54,6 +58,6 @@ ros2 topic echo /left_arm_joint_state --once
 ros2 topic hz /left_arm_joint_state
 ```
 
-SDK 按 `joint_state_hz` 轮询。每次产生完整且新鲜的七轴快照就唤醒发布，同一份只发布一次，无新快照就跳过。H75 的电流保留在 SDK 中，ROS `effort` 留空。
+The SDK polls at `joint_state_hz`. A complete, fresh seven-joint snapshot triggers publication at most once. H75 and H75 Pro keep currents in the SDK and leave ROS `effort` empty.
 
 [Back to overview](environment_setup.md)

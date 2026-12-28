@@ -1,3 +1,7 @@
-# Paired public Arm SDK source and released Transport for the ROS 2 bridge.
-linkerbot-transport[can]==1.0.1
-linkerbot-arm @ git+https://github.com/linker-bot/linkerbot-arm-python-sdk.git@99dbabc29fb26557a27248fea0a5b393ac1c8acc
+# Paired 2.1.0 sources. Set these environment variables to the absolute paths
+# of the matching checkouts before installing from this file (docs/INSTALLATION.md).
+# LINKERBOT_TRANSPORT_CPP=linkerbot-transport-cpp@c2f54af6d1d522fdc91087126968d54afd175d63
+# LINKERBOT_HAND_CPP=linkerbot-hand-cpp-sdk@d0577b3ad061c3770c565345f9aba257b0b053e3
+# LINKERBOT_ARM_CPP=linkerbot-arm-cpp-sdk@168b289500c2cf2b31c4fb49cbf6cd8d2e845670
+linkerbot-transport[can] @ git+https://github.com/linker-bot/linkerbot-transport.git@316d7e19486c3f8266f04db9d7936a6bf7c36650
+linkerbot-arm @ git+https://github.com/linker-bot/linkerbot-arm-python-sdk.git@819e4272e6497cfe9e3a3534662c375531107f54

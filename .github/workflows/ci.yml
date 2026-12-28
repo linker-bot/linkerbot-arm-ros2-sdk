@@ -30,7 +30,6 @@ defaults:
 
 env:
   CI_DEPENDENCY_OWNER: ${{ inputs.dependency_owner || 'linker-bot' }}
-  CI_DEPENDENCY_REF: ${{ inputs.dependency_ref || 'main' }}
   PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
   PYTHONDONTWRITEBYTECODE: "1"
 
@@ -72,18 +71,34 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Read the public SDK pins
+        id: sdk
+        run: |
+          for name in arm transport; do
+            revision=$(sed -n "s/^linkerbot-$name.*@//p" requirements/source-versions.txt)
+            [[ $revision =~ ^[0-9a-f]{40}$ ]]
+            echo "$name=$revision" >> "$GITHUB_OUTPUT"
+          done
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: ${{ env.CI_DEPENDENCY_OWNER }}/linkerbot-transport
           path: .ci/transport
-          ref: ${{ inputs.dependency_ref || '82f371df1217f689790e8db978c6a19b006a0304' }}
+          ref: ${{ inputs.dependency_ref || steps.sdk.outputs.transport }}
+      - uses: ./.ci/transport/.github/actions/native-sources
+      - name: Check native revisions against the installation manifest
+        if: ${{ !inputs.dependency_ref }}
+        run: |
+          for name in arm hand transport; do
+            revision=$(sed -n "s/^# LINKERBOT_${name^^}_CPP=.*@//p" requirements/source-versions.txt)
+            test "$(git -C ".ci/native/$name" rev-parse HEAD)" = "$revision"
+          done
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: ${{ env.CI_DEPENDENCY_OWNER }}/linkerbot-arm-python-sdk
           path: .ci/arm
-          ref: ${{ inputs.dependency_ref || '99dbabc29fb26557a27248fea0a5b393ac1c8acc' }}
+          ref: ${{ inputs.dependency_ref || steps.sdk.outputs.arm }}
       - name: Build and test the ROS environment with the selected SDK
         run: bash docker/verify.sh "${{ matrix.ros }}" "$PWD/.ci/arm" "$PWD/.ci/transport" "$PWD/reports/${{ matrix.ros }}"
       - uses: actions/upload-artifact@v7

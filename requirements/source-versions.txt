@@ -1,7 +1,7 @@
 # Paired 2.1.0 sources. Set these environment variables to the absolute paths
 # of the matching checkouts before installing from this file (docs/INSTALLATION.md).
-# LINKERBOT_TRANSPORT_CPP=linkerbot-transport-cpp@c2f54af6d1d522fdc91087126968d54afd175d63
-# LINKERBOT_HAND_CPP=linkerbot-hand-cpp-sdk@d0577b3ad061c3770c565345f9aba257b0b053e3
-# LINKERBOT_ARM_CPP=linkerbot-arm-cpp-sdk@168b289500c2cf2b31c4fb49cbf6cd8d2e845670
-linkerbot-transport[can] @ git+https://github.com/linker-bot/linkerbot-transport.git@316d7e19486c3f8266f04db9d7936a6bf7c36650
-linkerbot-arm @ git+https://github.com/linker-bot/linkerbot-arm-python-sdk.git@819e4272e6497cfe9e3a3534662c375531107f54
+# LINKERBOT_TRANSPORT_CPP=linkerbot-transport-cpp@e2338be181aa4fe9500842c5c1994f5f3621b447
+# LINKERBOT_HAND_CPP=linkerbot-hand-cpp-sdk@65ad5b47ed701e2fa7e47a4040b192d3bc24155c
+# LINKERBOT_ARM_CPP=linkerbot-arm-cpp-sdk@c8d2b536c00a7c25b2a6f50448df21854ff6b323
+linkerbot-transport[can] @ git+https://github.com/linker-bot/linkerbot-transport.git@363d1db5cb02a1dea6dfb66753bb377e62851742
+linkerbot-arm @ git+https://github.com/linker-bot/linkerbot-arm-python-sdk.git@c7ebc8c3368c32f54cf0845bf1f3a20ef1cf9333

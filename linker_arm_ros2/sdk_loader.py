@@ -36,7 +36,7 @@ def find_sdk_source() -> str | None:
         legacy = variable == LEGACY_SDK_ENV_VAR
         if legacy:
             logger.warning(
-                "%s is deprecated; migrate to %s and linkerbot-arm 0.6.x",
+                "%s is deprecated; use %s for the canonical SDK source path",
                 LEGACY_SDK_ENV_VAR,
                 SDK_ENV_VAR,
             )
@@ -68,8 +68,9 @@ def load_sdk() -> ModuleType:
     source = find_sdk_source()
     if source is None:
         raise ImportError(
-            "linkerbot-arm SDK not found. Install linkerbot-arm 0.6.x in the "
-            "Python environment running ROS2, or set "
+            "linkerbot-arm SDK not found. Install the paired SDK and Transport "
+            "documented in docs/INSTALLATION.md in the Python environment "
+            "running ROS2, or set "
             f"{SDK_ENV_VAR}=/path/to/linkerbot-arm/src. "
             "A linkerbot-arm checkout beside the ROS2 repository or under the "
             "workspace src directory is also supported."

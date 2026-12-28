@@ -1,6 +1,7 @@
 """Parse the actual launch descriptions with ROS2, without starting devices."""
 
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -102,7 +103,7 @@ def test_single_arm_launch_selects_side_and_parameters(
     }
 
 
-@pytest.mark.parametrize("arm_type", ["a7", "a7lite", "p7", "h75"])
+@pytest.mark.parametrize("arm_type", ["a7", "a7lite", "p7", "h75", "h75_pro"])
 def test_dual_arm_launch_preserves_defaults_and_separate_channels(
     monkeypatch, tmp_path, arm_type
 ):
@@ -155,6 +156,30 @@ def _mock_scan(monkeypatch, *candidates, complete=True):
 
     monkeypatch.setattr(linkerbot_arm, "discover_arms", scan)
     return calls
+
+
+def test_discovery_uses_the_configured_arm_sdk_source(monkeypatch, tmp_path):
+    from linker_arm_ros2 import sdk_loader
+
+    calls = _mock_scan(monkeypatch, _test_candidate("can3", "right"))
+    source = tmp_path / "sdk" / "src"
+    (source / "linkerbot_arm").mkdir(parents=True)
+    (source / "linkerbot_arm" / "__init__.py").touch()
+    monkeypatch.setenv("LINKERBOT_ARM_SRC", str(source))
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    original_import = importlib.import_module
+
+    def import_from_checkout(name, *args, **kwargs):
+        if name == "linkerbot_arm" and str(source) not in sys.path:
+            raise ModuleNotFoundError(name=name)
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(sdk_loader.importlib, "import_module", import_from_checkout)
+    module = load_launch("discover_arms", monkeypatch, tmp_path, {})
+    context = LaunchContext()
+    nodes = launch_nodes(module.generate_launch_description(), context)
+    assert str(source) in sys.path
+    assert len(calls) == len(nodes) == 1
 
 
 @pytest.mark.parametrize(

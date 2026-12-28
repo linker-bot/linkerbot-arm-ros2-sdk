@@ -7,10 +7,10 @@
 
 用法：
   # 启动左臂（默认）
-  ros2 launch linker_arm_ros2 single_arm.launch.py
+  python "$(command -v ros2)" launch linker_arm_ros2 single_arm.launch.py
 
   # 启动右臂
-  ros2 launch linker_arm_ros2 single_arm.launch.py side:=right
+  python "$(command -v ros2)" launch linker_arm_ros2 single_arm.launch.py side:=right
 """
 
 from ament_index_python.packages import get_package_share_directory

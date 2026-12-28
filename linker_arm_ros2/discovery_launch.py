@@ -10,6 +10,8 @@ from launch.logging import get_logger
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from .sdk_loader import load_sdk
+
 
 def load_arm_config(package_share):
     with (Path(package_share) / "config" / "arm_config.yaml").open() as config:
@@ -39,10 +41,19 @@ def _channel_namespace(channel):
 
 def _discover(context, side):
     try:
-        from linkerbot_arm import DiscoveryConfig, DiscoveryError, discover_arms
+        sdk = load_sdk()
     except ImportError as error:
         raise RuntimeError(
-            "Automatic arm discovery requires an Arm SDK that provides discover_arms()"
+            f"Automatic arm discovery could not load the Arm SDK: {error}. "
+            'Activate the SDK virtual environment and run python "$(command -v ros2)" launch.'
+        ) from error
+    try:
+        config_type = sdk.DiscoveryConfig
+        discovery_error = sdk.DiscoveryError
+        discover_arms = sdk.discover_arms
+    except AttributeError as error:
+        raise RuntimeError(
+            "Automatic arm discovery requires an Arm SDK that provides discover_arms()."
         ) from error
 
     selection = LaunchConfiguration("channels").perform(context)
@@ -51,7 +62,7 @@ def _discover(context, side):
         if selection.strip()
         else None
     )
-    report = discover_arms(DiscoveryConfig(channels=channels))
+    report = discover_arms(config_type(channels=channels))
     logger = get_logger("linker_arm_ros2.discovery")
     for failure in report.failures:
         logger.warning(
@@ -76,7 +87,7 @@ def _discover(context, side):
     else:
         try:
             endpoints = (report.require_one(side=side),)
-        except DiscoveryError as error:
+        except discovery_error as error:
             raise RuntimeError(
                 f"Automatic arm discovery cannot start: {error}"
             ) from error
@@ -119,6 +130,8 @@ def _arm_nodes(config, bindings, *, single):
         "filter_window": int(config.get("filter_window", 1 if single else 5)),
         "position_kp": float(config.get("position_kp", 20.0)),
     }
+    if "feedback_stamp_clock" in config:
+        params["feedback_stamp_clock"] = config["feedback_stamp_clock"]
     if "normal_max_velocity" in config:
         params["normal_max_velocity"] = float(config["normal_max_velocity"])
     return [

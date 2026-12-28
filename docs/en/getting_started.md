@@ -2,7 +2,7 @@
 
 ## 1. Prepare the CAN Interface
 
-A7, A7 Lite, and P7 use classic CAN at 1 Mbit/s. On Linux, install the adapter driver and confirm that a SocketCAN interface such as `can0` exists before configuring it:
+A7, A7 Lite, P7, H75, and H75 Pro use classic CAN at 1 Mbit/s. On Linux, install the adapter driver and confirm that a SocketCAN interface such as `can0` exists before configuring it:
 
 ```bash
 sudo ip link set can0 down
@@ -20,13 +20,13 @@ Replace `can0` with the actual interface. Configure each arm's interface for dua
 Edit `~/linkerbot_ws/src/linkerbot-arm-ros2/config/arm_config.yaml`. Example for a first single-arm session:
 
 ```yaml
-arm_type: "a7lite"  # a7 | a7lite | p7
+arm_type: "a7lite"  # a7 | a7lite | p7 | h75 | h75_pro
 calibrate_zero: false
 left_arm: "can0"
 right_arm: "can1"
 ```
 
-Set the fields to match the device. Startup opens polling. Call `enable` explicitly and use `home` separately when needed.
+Set the fields to match the device. H75 Pro requires [manual selection and the matching PP build](configuration.md#h75-pro). Startup opens polling. Call `enable` explicitly and use `home` separately when needed.
 
 Launch reads the installed configuration. Rebuild after editing so the next launch uses the updated file:
 
@@ -39,17 +39,17 @@ cat install/linker_arm_ros2/share/linker_arm_ros2/config/arm_config.yaml
 
 ## 3. Start One or Both Arms
 
-In a terminal with [ROS and the venv activated](INSTALLATION.md#using-a-new-terminal), run:
+In a terminal with [ROS and the venv activated](INSTALLATION.md#using-a-new-terminal), run `ros2` with the venv's `python`. The system `ros2` launcher uses system Python and may miss the SDK installed in the venv during discovery.
 
 ```bash
 # Left arm
-ros2 launch linker_arm_ros2 single_arm.launch.py
+python "$(command -v ros2)" launch linker_arm_ros2 single_arm.launch.py
 # Right arm: use in a separate session
-ros2 launch linker_arm_ros2 single_arm.launch.py side:=right
+python "$(command -v ros2)" launch linker_arm_ros2 single_arm.launch.py side:=right
 # Both arms: use instead of the single-arm commands above
-ros2 launch linker_arm_ros2 dual_arm.launch.py
+python "$(command -v ros2)" launch linker_arm_ros2 dual_arm.launch.py
 # Automatic discovery: requires a compatible Arm SDK and replaces manual launch
-ros2 launch linker_arm_ros2 discover_arms.launch.py
+python "$(command -v ros2)" launch linker_arm_ros2 discover_arms.launch.py
 ```
 
 Choose one launch mode and run only one controller process for each arm. Manual launch reads the model and interface from YAML. [Automatic discovery](configuration.md#can-discovery) scans active CAN interfaces and can start a single arm or multiple arms of different models.

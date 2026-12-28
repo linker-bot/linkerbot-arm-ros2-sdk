@@ -4,9 +4,11 @@
 
 ## 更新 ROS2 与依赖
 
+示例从 PyPI 更新。使用[本地 wheel](INSTALLATION.md#sdk-2-wheels) 时，先设置两个文件路径，再将 SDK 安装命令替换为
+`python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" "$ARM_SDK_WHEEL" "$TRANSPORT_WHEEL"`。
+
 ```bash
 ARM_ROS_SOURCE="$HOME/linkerbot_ws/src/linkerbot-arm-ros2"
-git -C "$ARM_ROS_SOURCE" remote set-url origin https://github.com/linker-bot/linkerbot-arm-ros2-sdk.git
 git -C "$ARM_ROS_SOURCE" status --short --branch
 git -C "$ARM_ROS_SOURCE" pull --ff-only origin main
 
@@ -14,8 +16,7 @@ ARM_ROS_DISTRO=humble  # 与已安装环境相同
 source "/opt/ros/${ARM_ROS_DISTRO}/setup.bash"
 source "$HOME/.venvs/linkerbot-arm-${ROS_DISTRO}/bin/activate"
 ARM_CONSTRAINTS=$(python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py" --print-constraints)
-python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" \
-  -r "$ARM_ROS_SOURCE/requirements/source-versions.txt"
+python -m pip install --upgrade -c "$ARM_CONSTRAINTS" 'linkerbot-transport[can]==2.1.0' 'linkerbot-arm==2.1.0'
 python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
 python -m pip check
 cd ~/linkerbot_ws
@@ -23,7 +24,7 @@ python /usr/bin/colcon build --packages-select linker_arm_ros2 --symlink-install
 source install/setup.bash
 ```
 
-按清单安装配套的 Python 包版本，再重建 ROS 2 工作区。
+使用[源码构建](INSTALLATION.md#sdk-source)时，按清单更新全部五个 checkout，重新构建 Transport 和 Arm，替代上面的 wheel 安装命令。
 
 ## 更换发行版
 

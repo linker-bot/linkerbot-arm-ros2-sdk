@@ -37,6 +37,8 @@ class ArmNode(Node):
         self.arm = None
         self.enabled = False
         self._may_be_enabled = False
+        self._enabling = False
+        self._calibrating = False
         self._halted = False
         self._feedback_fault = None
         self._last_published_snapshot = None
@@ -68,8 +70,14 @@ class ArmNode(Node):
         # ── 参数（由 arm_config.yaml 通过 launch 注入）──────────────
         self.declare_parameter("arm_type", "a7")
         self.arm_type = self.get_parameter("arm_type").value
+        self._pro = (
+            isinstance(self.arm_type, str) and self.arm_type.lower() == "h75_pro"
+        )
         self._joint_speed_limit = 50.0
-        if isinstance(self.arm_type, str) and self.arm_type.lower() == "h75":
+        if self._pro:
+            # One ROS speed is applied to every axis; J3/J4 are the slowest.
+            self._joint_speed_limit = 1.83
+        elif isinstance(self.arm_type, str) and self.arm_type.lower() == "h75":
             from linkerbot_arm.arm.h75 import H75MotorConfig
 
             self._joint_speed_limit = H75MotorConfig().max_velocity
@@ -79,6 +87,11 @@ class ArmNode(Node):
             "joint_state_hz", 100.0, ParameterDescriptor(dynamic_typing=True)
         )
         self.declare_parameter("feedback_timeout", 0.5)
+        self._feedback_stamp_clock = self.declare_parameter(
+            "feedback_stamp_clock", "monotonic", ParameterDescriptor(read_only=True)
+        ).value
+        if self._feedback_stamp_clock not in ("monotonic", "system"):
+            raise ValueError("feedback_stamp_clock must be monotonic or system")
         self.declare_parameter("cmd_timeout", 3.0)
         self.declare_parameter("world_frame", "urdf")
         self.declare_parameter("tcp_offset", [0.0, 0.0, 0.0])
@@ -116,6 +129,8 @@ class ArmNode(Node):
         self.last_cmd_time = None
         self.normal_speed_active = False
         self._speed_recovery_pending = False
+        self._speed_retry_delay = 0.0
+        self._speed_retry_at = 0
         self._slow_speed_ready = False
         self._pending_command = None
 
@@ -145,11 +160,14 @@ class ArmNode(Node):
         self._snapshot_guard = self.create_guard_condition(self._publish_state)
 
         # Control maintenance and loss detection do not drive publication.
-        self.create_timer(_CONTROL_MAINTENANCE_PERIOD_S, self._control_loop)
+        self._control_clock = Clock(clock_type=ClockType.STEADY_TIME)
+        self.create_timer(
+            _CONTROL_MAINTENANCE_PERIOD_S, self._control_loop, clock=self._control_clock
+        )
         self.create_timer(
             min(0.1, self.feedback_timeout),
             self._check_feedback_health,
-            clock=Clock(clock_type=ClockType.STEADY_TIME),
+            clock=self._control_clock,
         )
 
         # ── Services ───────────────────────────────────────────────
@@ -193,7 +211,7 @@ class ArmNode(Node):
         self._snapshot_thread.start()
 
     def _validate_joint_state_hz(self, rate):
-        maximum = 400 if self.arm_type.lower() == "a7lite" else 500
+        maximum = 500
         try:
             valid = (
                 not isinstance(rate, bool)
@@ -291,8 +309,9 @@ class ArmNode(Node):
             "a7lite",
             "p7",
             "h75",
+            "h75_pro",
         ):
-            raise ValueError("arm_type must be a7, a7lite, p7 or h75")
+            raise ValueError("arm_type must be a7, a7lite, p7, h75 or h75_pro")
         if self.world_frame not in ("urdf", "maestro"):
             raise ValueError("world_frame must be 'urdf' or 'maestro'")
         if not isinstance(self.can_interface, str) or not self.can_interface.strip():
@@ -389,9 +408,13 @@ class ArmNode(Node):
             if revision == self._last_published_snapshot:
                 return
             msg = JointState()
-            # Serialize the SDK's monotonic receive time without changing clocks.
+            stamp_ns = round(captured_at * 1_000_000_000)
+            if self._feedback_stamp_clock == "system":
+                # Project the receive instant, not publication time, into the
+                # host clock used by Hand ROS 2 without simulation time.
+                stamp_ns += time.time_ns() - time.monotonic_ns()
             msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(
-                round(captured_at * 1_000_000_000), 1_000_000_000
+                stamp_ns, 1_000_000_000
             )
             msg.name = self.joint_names
             # Humble's generated float64 setters reject integer-valued numbers.
@@ -414,6 +437,10 @@ class ArmNode(Node):
             )
             self._feedback_problem = None
 
+    def _fresh_feedback(self, feedback, now=None):
+        count = len(feedback.angles or ()) if self._pro else len(feedback.joints)
+        return count == NUM_JOINTS and feedback.is_fresh(self.feedback_timeout, now=now)
+
     def _check_feedback_health(self):
         # A paused ROS simulation clock must not pause communication monitoring.
         if self._destroyed or self._connection_closed:
@@ -425,9 +452,7 @@ class ArmNode(Node):
                 self._report_feedback_problem(
                     "SDK closed or CAN connection failed", fault=True
                 )
-            elif len(feedback.joints) != NUM_JOINTS or not feedback.is_fresh(
-                self.feedback_timeout, now=now
-            ):
+            elif not self._fresh_feedback(feedback, now):
                 self._report_feedback_problem(
                     self._feedback_details(feedback, now), fault=True
                 )
@@ -440,6 +465,8 @@ class ArmNode(Node):
         return False
 
     def _feedback_details(self, feedback, now):
+        if self._pro:
+            return f"CAN={self.can_interface} incomplete or stale H75 Pro snapshot"
         failures = []
         if len(feedback.joints) != NUM_JOINTS:
             failures.append(f"expected 7 joints, got {len(feedback.joints)}")
@@ -492,6 +519,16 @@ class ArmNode(Node):
         if not success:
             self.get_logger().error(f"Feedback fault stop unconfirmed: {message}")
 
+    def _speed_failed(self):
+        # No sleeping worker: the regular maintenance tick retries only
+        # while a command is still valid. New commands replace the slot.
+        self._speed_recovery_pending = True
+        self._slow_speed_ready = False
+        self._speed_retry_delay = min(1.0, max(0.05, self._speed_retry_delay * 2))
+        self._speed_retry_at = self._control_clock.now().nanoseconds + round(
+            self._speed_retry_delay * 1e9
+        )
+
     def _set_speed_mode(self, *, normal, raise_on_error=False, cancel=None):
         velocity = self.normal_max_velocity if normal else self.slow_max_velocity
         try:
@@ -502,8 +539,7 @@ class ArmNode(Node):
             with self._command_lock:
                 if cancel is not None:
                     self._check_task(cancel)
-                self._speed_recovery_pending = True
-                self._slow_speed_ready = False
+                self._speed_failed()
                 self.get_logger().error(
                     f"Speed update failed; target admission waits for slow-speed retry: {error}",
                     throttle_duration_sec=1.0,
@@ -516,9 +552,17 @@ class ArmNode(Node):
                 self._check_task(cancel)
             self.normal_speed_active = normal
             self._slow_speed_ready = not normal
+            self._speed_retry_at = 0
+            self._speed_retry_delay = 0.0
         return True
 
     def _schedule_speed_mode(self, *, normal, reset_after=False):
+        if (
+            self._speed_retry_at
+            and self._control_clock.now().nanoseconds < self._speed_retry_at
+        ):
+            return
+
         def configure(cancel):
             self._check_task(cancel)
             # Keep receipt waits out of both the executor and command lock:
@@ -536,18 +580,19 @@ class ArmNode(Node):
                     self._reset_command_state()
                     self._slow_speed_ready = True
                     self._pending_command = pending
-                if self._pending_command is not None:
+                if not self._pro and self._pending_command is not None:
                     # A normal-speed receipt can arrive after command timeout;
                     # defer its pending target until another slow-speed task.
                     if not normal or not self._command_restarting():
                         self._accept_pending_command()
+            if self._pro:
+                self._send_pro_target(cancel)
             return "Speed configured"
 
         try:
             self._tasks.submit(configure, kind="speed")
         except Exception as error:
-            self._speed_recovery_pending = True
-            self._slow_speed_ready = False
+            self._speed_failed()
             self.get_logger().error(
                 f"Failed to start speed configuration: {error}",
                 throttle_duration_sec=1.0,
@@ -557,7 +602,7 @@ class ArmNode(Node):
         return (
             not self.has_first_cmd
             or self._speed_recovery_pending
-            or (self.get_clock().now() - self.last_cmd_time).nanoseconds / 1e9
+            or (self._control_clock.now() - self.last_cmd_time).nanoseconds / 1e9
             >= self.cmd_timeout
         )
 
@@ -568,11 +613,17 @@ class ArmNode(Node):
             self._accept_positions(positions, received_at=received_at)
 
     def _update_speed_mode(self):
-        now = self.get_clock().now()
+        now = self._control_clock.now()
         time_since_last_cmd = (now - self.last_cmd_time).nanoseconds / 1e9
 
         if self._speed_recovery_pending:
-            self._schedule_speed_mode(normal=False, reset_after=True)
+            if (
+                time_since_last_cmd >= self.cmd_timeout
+                and self._pending_command is None
+            ):
+                self._reset_command_state()
+            else:
+                self._schedule_speed_mode(normal=False, reset_after=True)
             return
 
         if time_since_last_cmd >= self.cmd_timeout:
@@ -606,7 +657,7 @@ class ArmNode(Node):
                 or self._feedback_fault is not None
             ):
                 return
-            if self._tasks.configuring_speed:
+            if self._tasks.accepting_commands:
                 positions = self._command_positions(msg)
                 if positions is not None:
                     try:
@@ -667,12 +718,30 @@ class ArmNode(Node):
         # Speed configuration waits for backend send receipts before the
         # first/recovery target. The calls are not atomic and neither confirms
         # motor execution; target success still means queue admission.
-        if restarting and (not self._slow_speed_ready or self.normal_speed_active):
+        need_slow = restarting and (
+            not self._slow_speed_ready or self.normal_speed_active
+        )
+        if need_slow or self._pro:
             self._pending_command = (
                 positions,
                 time.monotonic() if received_at is None else received_at,
             )
-            self._schedule_speed_mode(normal=False)
+            if need_slow:
+                self._schedule_speed_mode(normal=False)
+            elif (
+                not restarting
+                and not self.normal_speed_active
+                and (self._control_clock.now() - self.first_cmd_time).nanoseconds / 1e9
+                >= self.startup_delay
+            ):
+                # Even a continuously busy stream must yield to the ramp.
+                self._schedule_speed_mode(normal=True)
+            else:
+                try:
+                    self._tasks.submit(self._send_pro_target, kind="target")
+                except Exception as error:
+                    self._pending_command = None
+                    self.get_logger().error(f"Target worker unavailable: {error}")
             return
         try:
             self.arm.set_angles(filtered)
@@ -687,9 +756,57 @@ class ArmNode(Node):
         # A speed worker may leave a pending target while its task finalizes.
         # Once a newer target is admitted, that older target must not be replayed.
         self._pending_command = None
+        self._record_target(restarting, buffers, sums)
+
+    def _send_pro_target(self, cancel):
+        with self._command_lock:
+            self._check_task(cancel)
+            if (
+                not self._pending_command
+                or self._halted
+                or not self.enabled
+                or self._feedback_fault is not None
+            ):
+                return
+            restarting = self._command_restarting()
+            if restarting and (not self._slow_speed_ready or self.normal_speed_active):
+                return  # wait for a fresh slow-speed transition
+            positions, received_at = self._pending_command
+            self._pending_command = None
+            try:
+                filtered, buffers, sums = self._prepare_filter(
+                    positions, reset=restarting
+                )
+            except ValueError as error:
+                self.get_logger().error(str(error), throttle_duration_sec=1.0)
+                return
+        try:
+            remaining = self.cmd_timeout - (time.monotonic() - received_at)
+            if remaining <= 0:
+                return
+            # Account for time spent in ROS even if the SDK must query the
+            # drives. Native admission also checks its epoch against stop.
+            self.arm.set_target_age(remaining)
+            self._check_task(cancel)
+            if time.monotonic() - received_at >= self.cmd_timeout:
+                return
+            self.arm.set_angles(filtered)
+        except TaskCancelled:
+            raise
+        except Exception as error:
+            self.get_logger().error(
+                f"set_angles rejected command: {error}", throttle_duration_sec=1.0
+            )
+            return
+        with self._command_lock:
+            self._check_task(cancel)
+            # A newer command may already be pending; do not clear its slot.
+            self._record_target(restarting, buffers, sums)
+
+    def _record_target(self, restarting, buffers, sums):
         self._filter_buffers, self._filter_sums = buffers, sums
         self._speed_recovery_pending = False
-        now = self.get_clock().now()
+        now = self._control_clock.now()
         if restarting:
             self.has_first_cmd = True
             self.first_cmd_time = now
@@ -743,11 +860,6 @@ class ArmNode(Node):
         if self._connection_closed:
             raise RuntimeError("SDK connection is closed; restart the node")
 
-    def _task_call(self, cancel, operation, *args):
-        with self._command_lock:
-            self._check_task(cancel)
-            return operation(*args)
-
     def _pause(self, cancel, duration):
         if cancel.wait(duration):
             raise TaskCancelled("Lifecycle operation cancelled")
@@ -760,6 +872,8 @@ class ArmNode(Node):
         self.first_cmd_time = None
         self.last_cmd_time = None
         self._speed_recovery_pending = False
+        self._speed_retry_at = 0
+        self._speed_retry_delay = 0.0
         self._filter_buffers = [[] for _ in range(NUM_JOINTS)]
         self._filter_sums = [0.0] * NUM_JOINTS
         self._slow_speed_ready = False
@@ -771,70 +885,141 @@ class ArmNode(Node):
                 raise RuntimeError(
                     "Home requires an enabled arm without a software stop"
                 )
-            self._set_speed_mode(normal=False, raise_on_error=True)
-        self._check_task(cancel)
-        self.arm.home_cancellable(cancel)
+        if self._pro:
+            # Stream deadlines must not constrain the SDK's planned MoveJ.
+            self.arm.set_target_age(None)
+            self._check_task(cancel)
+        self._set_speed_mode(normal=False, raise_on_error=True, cancel=cancel)
+        with self._command_lock:
+            self._check_task(cancel)
+            if not self.enabled or self._halted or self._feedback_fault is not None:
+                raise TaskCancelled("Home interrupted before motion")
+            if self._pro:
+                # Reserve the SDK motion under the same lock as stop. Release
+                # it before waiting; disable/stop cancels the native stream.
+                self.arm.move_j(
+                    [0.0] * NUM_JOINTS,
+                    blocking=False,
+                    max_velocity=self.slow_max_velocity,
+                )
+        if self._pro:
+            # Always reap the submitted stream, including after cancellation.
+            self.arm.wait_motion_done()
+        else:
+            self._check_task(cancel)
+            self.arm.home_cancellable(cancel)
         with self._command_lock:
             self._check_task(cancel)
             self._reset_command_state()
         return f"{self.side} arm homed"
 
+    def _confirm_enabled(self, cancel, *, allow_stopped=False):
+        # The service worker still owns lifecycle admission. Do not hold the
+        # command lock during the potentially blocking drive status query:
+        # disable and emergency stop must be able to interrupt it.
+        confirm = getattr(self.arm, "require_enabled", None)
+        if confirm is None:
+            return
+        try:
+            confirm(allow_stopped=allow_stopped)
+        except BaseException:
+            with self._command_lock:
+                self._check_task(cancel)
+                self.enabled = False
+                self._may_be_enabled = True
+                self._discard_command_subscription()
+                self._reset_command_state()
+            raise
+
+    def _cleanup_failed_enable(self, cancel):
+        if not cancel.is_set():
+            try:
+                self._close_connection()
+            except BaseException as cleanup_error:
+                self.get_logger().error(f"Enable cleanup failed: {cleanup_error}")
+
     def _enable(self, cancel):
         with self._command_lock:
             self._check_task(cancel)
             checked = getattr(self.arm, "checked_enable", None)
-            if checked is not None:
-                try:
-                    started = checked()
-                except BaseException as error:
-                    # No arm-wide cleanup: the SDK already rolled back exactly
-                    # the drives it touched. Keep shutdown cleanup armed if needed.
-                    uncertain = isinstance(error, EnableRollbackUnconfirmed)
-                    self._may_be_enabled |= self.enabled or uncertain
-                    self._halted |= uncertain
-                    self.enabled = False
-                    self._discard_command_subscription()
-                    self._reset_command_state()
-                    raise
-                if not started:
-                    if not self.enabled:
+            started = not self.enabled
+            self._enabling = True
+        # The SDK cancels its own in-flight transaction when stop enters.
+        # Never serialize that stop behind the transaction or its readback.
+        try:
+            try:
+                self._check_task(cancel)
+                if checked is not None:
+                    if started or self.arm_type.lower() in ("a7lite", "h75"):
+                        started = checked()
+                elif started:
+                    self.arm.enable()
+            except BaseException as error:
+                with self._command_lock:
+                    self._check_task(cancel)
+                    if checked is not None or self._pro:
+                        # The SDK owns selective rollback. Never disable drives
+                        # that were already running before a rejected attempt.
+                        uncertain = isinstance(error, EnableRollbackUnconfirmed)
+                        self._may_be_enabled |= self.enabled or uncertain
+                        self._halted |= uncertain
+                        self.enabled = False
                         self._discard_command_subscription()
                         self._reset_command_state()
-                    self.enabled = self._may_be_enabled = True
-                    if not self._halted:
-                        self._open_command_subscription()
-                    return f"{self.side} arm already enabled"
+                    else:
+                        self._may_be_enabled = True
+                        self._cleanup_failed_enable(cancel)
+                raise
+            with self._command_lock:
+                self._check_task(cancel)
+                self._may_be_enabled = True
+        finally:
+            with self._command_lock:
+                # A cancelled enable may have written before stop acquired
+                # the lock. Only that stop can clear its ownership marker.
+                if not cancel.is_set():
+                    self._enabling = False
+
+        self._check_task(cancel)
+        self._confirm_enabled(cancel, allow_stopped=self._halted)
+        with self._command_lock:
+            self._check_task(cancel)
+            if started or not self.enabled:
                 self._discard_command_subscription()
                 self._reset_command_state()
-            elif self.enabled:
-                return f"{self.side} arm already enabled"
-
-            # Only the legacy enable path and a confirmed new activation can
-            # reach cleanup here. No configuration writes on a checked no-op.
-            self._may_be_enabled = True
-            try:
-                if checked is None:
-                    self.arm.enable()
-                self.enabled = True
+        try:
+            if started:
+                self._check_task(cancel)
                 self._apply_position_kps()
-                if checked is not None and not self._halted:
+            with self._command_lock:
+                self._check_task(cancel)
+                if not self._halted:
                     self._open_command_subscription()
-            except BaseException:
-                if not cancel.is_set():
-                    try:
-                        self._close_connection()
-                    except BaseException as cleanup_error:
-                        self.get_logger().error(
-                            f"Enable cleanup failed: {cleanup_error}"
-                        )
-                raise
-        return f"{self.side} arm enabled"
+                self.enabled = True
+        except BaseException:
+            self._cleanup_failed_enable(cancel)
+            raise
+        return f"{self.side} arm {'enabled' if started else 'already enabled'}"
 
     def _calibrate(self, cancel):
-        if self.enabled or self._may_be_enabled:
-            raise RuntimeError("Arm must be disabled before calibrating zero")
-        self._task_call(cancel, self.arm.calibrate_zero)
-        self._pause(cancel, 2.0)
+        with self._command_lock:
+            self._check_task(cancel)
+            if self.enabled or self._may_be_enabled:
+                raise RuntimeError("Arm must be disabled before calibrating zero")
+            self._calibrating = True
+        try:
+            self._check_task(cancel)
+            if self._pro:
+                # Pro also owns settling and readback in the native transaction.
+                self.arm.calibrate_zero(cancel_event=cancel)
+            else:
+                self.arm.calibrate_zero()
+        finally:
+            with self._command_lock:
+                self._calibrating = False
+        self._check_task(cancel)
+        if not self._pro:
+            self._pause(cancel, 2.0)
         return f"{self.side} arm zero calibrated"
 
     async def _service_task(self, response, operation, *, stop=False):
@@ -853,9 +1038,7 @@ class ArmNode(Node):
                         "Feedback fault is latched; recover feedback and resume first"
                     )
                 feedback = self.arm.read_feedback_health()
-                if len(feedback.joints) != NUM_JOINTS or not feedback.is_fresh(
-                    self.feedback_timeout
-                ):
+                if not self._fresh_feedback(feedback):
                     raise RuntimeError(
                         "Enabling after a feedback fault requires fresh complete feedback"
                     )
@@ -878,6 +1061,8 @@ class ArmNode(Node):
             self._check_task(cancel)
             self._discard_command_subscription()
             self._reset_command_state()
+            self._may_be_enabled |= self._enabling
+            self._enabling = False
             if disable:
                 try:
                     self.arm.disable()
@@ -890,7 +1075,12 @@ class ArmNode(Node):
                     self._open_command_subscription()
             else:
                 self._halted = True
-                if self.enabled or self._may_be_enabled:
+                if (
+                    self.enabled
+                    or self._may_be_enabled
+                    or self._calibrating
+                    or self._pro
+                ):
                     self.arm.emergency_stop()
         return f"{self.side} arm {'disabled' if disable else 'emergency stopped'}"
 
@@ -912,36 +1102,44 @@ class ArmNode(Node):
                     raise RuntimeError(
                         "Arm is not enabled; resume does not enable motors"
                     )
-                feedback = self.arm.read_feedback_health()
-                if len(feedback.joints) != NUM_JOINTS or not feedback.is_fresh(
-                    self.feedback_timeout
-                ):
-                    raise RuntimeError("Resume requires fresh complete feedback")
                 with self._feedback_fault_lock:
                     generation = self._feedback_fault_generation
-                self.arm.resume()
+            if not self._fresh_feedback(self.arm.read_feedback_health()):
+                raise RuntimeError("Resume requires fresh complete feedback")
+            # Pro resume queries the drives. SDK stop invalidates that
+            # transition; the ROS command lock must not mask cancellation.
+            self._check_task(cancel)
+            self.arm.resume()
+            try:
+                self._check_task(cancel)
+                self._confirm_enabled(cancel)
                 self._check_task(cancel)
                 feedback = self.arm.read_feedback_health()
-                with self._feedback_fault_lock:
-                    failed = (
+                with self._command_lock, self._feedback_fault_lock:
+                    self._check_task(cancel)
+                    if (
                         generation != self._feedback_fault_generation
-                        or len(feedback.joints) != NUM_JOINTS
-                        or not feedback.is_fresh(self.feedback_timeout)
-                    )
-                    if failed:
-                        self._halted = True
-                    else:
-                        self._reset_command_state()
-                        self._feedback_fault = None
-                        self._feedback_fault_future = None
-                        self._halted = False
-                if not failed:
+                        or not self._fresh_feedback(feedback)
+                    ):
+                        raise RuntimeError(
+                            "Feedback changed during resume; stop remains latched"
+                        )
+                    self._reset_command_state()
                     self._open_command_subscription()
-                if failed:
-                    self.arm.emergency_stop()
-                    raise RuntimeError(
-                        "Feedback changed during resume; stop remains latched"
-                    )
+                    self._feedback_fault = None
+                    self._feedback_fault_future = None
+                    self._halted = False
+            except BaseException:
+                with self._command_lock:
+                    # A superseding stop/disable owns the SDK transaction.
+                    self._check_task(cancel)
+                    self._halted = True
+                    try:
+                        self._discard_command_subscription()
+                        self._reset_command_state()
+                    finally:
+                        self.arm.emergency_stop()
+                raise
             return f"{self.side} arm resumed; waiting for a new target"
 
         return await self._service_task(response, resume)
@@ -987,9 +1185,11 @@ class ArmNode(Node):
 
     def destroy_node(self):
         if self._destroyed:
+            self._tasks.join(self._tasks.cancel_for_shutdown())
             self._close_connection()
             return
         self._destroyed = True
+        tasks = self._tasks.cancel_for_shutdown()
         self._snapshot_stop.set()
         if (
             self._snapshot_thread is not None
@@ -998,7 +1198,6 @@ class ArmNode(Node):
             self._snapshot_thread.join(timeout=1.0)
             if self._snapshot_thread.is_alive():
                 self.get_logger().error("Joint snapshot waiter did not stop")
-        tasks = self._tasks.cancel_for_shutdown()
         try:
             # Cancel the SDK motion wait/stream before joining the lifecycle task.
             with self._command_lock:
@@ -1011,10 +1210,15 @@ class ArmNode(Node):
                             time.sleep(0.5)
                         except BaseException as error:
                             self.get_logger().error(f"Shutdown disable failed: {error}")
-            try:
-                self._tasks.join(tasks)
-            finally:
-                self._close_connection()
+                    elif self._enabling or self._calibrating or (self._pro and tasks):
+                        try:
+                            self.arm.emergency_stop()
+                        except BaseException as error:
+                            self.get_logger().error(f"Shutdown stop failed: {error}")
+            # A timeout leaves the connection available to the in-flight
+            # call. A repeated destroy retries the join before closing it.
+            self._tasks.join(tasks)
+            self._close_connection()
         finally:
             super().destroy_node()
 

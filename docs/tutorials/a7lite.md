@@ -30,7 +30,7 @@ position_kp: 25.0
 接口按实际设备替换。修改后[重新构建](../getting_started.md#configure)，并在已激活环境的终端启动：
 
 ```bash
-ros2 launch linker_arm_ros2 single_arm.launch.py
+python "$(command -v ros2)" launch linker_arm_ros2 single_arm.launch.py
 ```
 
 右臂另一次启动使用 `side:=right`。双臂使用 `dual_arm.launch.py`，两臂共用 YAML 中的 `arm_type`；当前双臂 launch 不配置混合型号。单臂 launch 没有 `arm_type` 参数。

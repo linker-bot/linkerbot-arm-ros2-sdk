@@ -6,7 +6,7 @@
 # =============================================================
 
 # ── 机型选择 ─────────────────────────────────────────────────
-arm_type: "a7lite"            # a7 | a7lite | p7 | h75
+arm_type: "a7lite"            # a7 | a7lite | p7 | h75 | h75_pro（仅手动）
 
 # ── CAN 接口 ─────────────────────────────────────────────────
 left_arm: "can4"
@@ -15,9 +15,10 @@ right_arm: "can2"
 # ── 运动参数 ─────────────────────────────────────────────────
 position_kp: 25.0         # A7 Lite 位置环 KP（刚度）；仅 a7lite 生效
 feedback_timeout: 0.5    # 超时通信故障锁存、报错并请求停止 (秒)
+# feedback_stamp_clock: "system"  # 联合实机采集时与 Hand 系统时间对齐；默认 monotonic
 joint_state_hz: 100.0       # SDK 七轴联合反馈的目标频率 (Hz)，可在线修改
 cmd_timeout: 6.0          # 无指令超时回退到慢速 (秒)
-slow_max_velocity: 0.5    # 慢速上限 (rad/s)
-# normal_max_velocity: 1.0  # 可选；缺省按机型使用 2.0（H75）或 3.0（其他）rad/s
-startup_delay: 2.0        # 首次指令后多久切到正常速度 (秒)
+slow_max_velocity: 0.5    # 启动、回零和恢复的慢速上限 (rad/s)
+# normal_max_velocity: 1.0  # H75 Pro 默认 1.83，H75 默认 2.0，其他默认 3.0 rad/s
+startup_delay: 2.0        # 首次有效指令后切换到正常速度的延时 (秒)
 filter_window: 1          # 滑动平均滤波器窗口

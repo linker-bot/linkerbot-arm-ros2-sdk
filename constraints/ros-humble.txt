@@ -4,3 +4,6 @@ numpy==1.26.4
 scipy==1.13.1
 # SDK/transport builds require >=77; colcon-core requires <80.
 setuptools>=77,<80
+# Install the matching private build pair; versions alone do not verify native capabilities.
+linkerbot-arm==2.1.0
+linkerbot-transport==2.1.0

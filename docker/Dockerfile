@@ -8,7 +8,7 @@ SHELL ["/bin/bash", "-c"]
 RUN case "$ROS_DISTRO" in humble|jazzy) ;; *) exit 1 ;; esac \
     && apt-get update -qq \
     && apt-get install -y --no-install-recommends \
-       python3-venv python3-pip python3-colcon-common-extensions \
+       python3-venv python3-pip python3-colcon-common-extensions g++ make python3-dev \
        ros-${ROS_DISTRO}-pinocchio git \
     && rm -rf /var/lib/apt/lists/*
 
@@ -24,10 +24,10 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY transport /opt/src/transport
 COPY sdk /opt/src/sdk
 RUN --mount=type=cache,target=/root/.cache/pip \
-    /opt/arm-venv/bin/python -m pip install --no-build-isolation \
+    /opt/arm-venv/bin/python -m pip install \
     -c /opt/arm-constraints/ros-${ROS_DISTRO}.txt \
     -r /opt/arm-ci-test.txt \
-    '/opt/src/transport[can]' /opt/src/sdk
+    '/opt/src/transport[can]' '/opt/src/sdk[test]'
 
 COPY ros2 /opt/src/ros2
 RUN --mount=type=cache,target=/root/.cache/pip \

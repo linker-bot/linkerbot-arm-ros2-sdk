@@ -208,3 +208,68 @@ def test_disabled_arm_can_reenable_after_feedback_recovers_without_unlocking(set
     assert service(node, node._srv_resume).success
     assert not node._halted and node.cmd_sub is not None
     sdk.home_cancellable.assert_not_called()
+
+
+def test_resume_relocks_if_readback_is_partial(setup):
+    node, sdk, _ = setup
+    node._halted = True
+    sdk.require_enabled.side_effect = RuntimeError("partial: J3 disabled")
+    response = service(node, node._srv_resume)
+    assert not response.success and "J3" in response.message
+    assert node._halted and not node.enabled and node._may_be_enabled
+    assert node.cmd_sub is None
+    sdk.emergency_stop.assert_called_once()
+
+
+@pytest.mark.parametrize("stage", ["feedback", "subscription"])
+def test_failure_after_sdk_resume_relocks_and_discards_reader(
+    setup, stage, monkeypatch
+):
+    node, sdk, _ = setup
+    node._halted = True
+    node._feedback_fault = "latched"
+    node._discard_command_subscription()
+    if stage == "feedback":
+        sdk.read_feedback_health.side_effect = [
+            sdk.read_feedback_health.return_value,
+            RuntimeError("injected read error"),
+        ]
+    else:
+
+        def failed_subscription():
+            raise RuntimeError("injected subscription error")
+
+        monkeypatch.setattr(node, "_open_command_subscription", failed_subscription)
+    response = service(node, node._srv_resume)
+    assert not response.success and "injected" in response.message
+    assert node._feedback_fault == "latched" and node._halted and node.cmd_sub is None
+    sdk.resume.assert_called_once()
+    sdk.emergency_stop.assert_called_once()
+
+
+def test_paused_simulation_time_does_not_retain_fast_filter(setup, wait_for_tasks):
+    from rclpy.parameter import Parameter
+
+    node, sdk, _ = setup
+    node.set_parameters([Parameter("use_sim_time", value=True)])
+    node.cmd_timeout = 0.03
+    node._cmd_callback(JointState(position=[0.1] * 7))
+    wait_for_tasks(node)
+    assert node._set_speed_mode(normal=True)
+    sdk.reset_mock()
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    try:
+        deadline = time.monotonic() + 1
+        while node.has_first_cmd and time.monotonic() < deadline:
+            executor.spin_once(timeout_sec=0.02)
+        wait_for_tasks(node)
+        assert node.get_clock().now().nanoseconds == 0
+        assert not node.has_first_cmd and not node.normal_speed_active
+        sdk.set_velocities.assert_called_once_with([node.slow_max_velocity] * 7)
+        node._cmd_callback(JointState(position=[0.6] * 7))
+        wait_for_tasks(node)
+        sdk.set_angles.assert_called_once_with([0.6] * 7)
+    finally:
+        executor.remove_node(node)
+        executor.shutdown()

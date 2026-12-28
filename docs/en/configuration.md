@@ -1,6 +1,6 @@
 # Configuration
 
-Launch reads `config/arm_config.yaml` from the install space. After editing the source configuration, [rebuild and restart](getting_started.md#configure). Parameters are read during node initialization; `ros2 param set` does not currently update controller behavior at runtime.
+Launch reads `config/arm_config.yaml` from the install space. After editing the source configuration, [rebuild and restart](getting_started.md#configure). Only `joint_state_hz` can be updated at runtime. Other settings take effect on startup.
 
 ## YAML Settings
 
@@ -8,15 +8,16 @@ These are the repository's current YAML values, **not all node defaults**.
 
 | Key | Current value | Meaning |
 | --- | --- | --- |
-| `arm_type` | `"a7lite"` | `a7`, `a7lite`, `p7`, or `h75` |
+| `arm_type` | `"a7lite"` | `a7`, `a7lite`, `p7`, `h75`, or `h75_pro` |
 | `left_arm` | `"can4"` | Left-arm SocketCAN interface |
 | `right_arm` | `"can2"` | Right-arm SocketCAN interface |
 | `position_kp` | `25.0` | A7 Lite position-loop KP; applies only to that model |
-| `joint_state_hz` | `100.0` | SDK joint feedback target in Hz; adjustable at runtime, up to 400 for Lite and 500 for other models |
+| `joint_state_hz` | `100.0` | SDK joint feedback target in Hz; adjustable at runtime, up to 500 including A7 Lite, subject to SDK support |
 | `feedback_timeout` | `0.5` | Maximum host reception age of feedback, seconds |
+| `feedback_stamp_clock` | `monotonic` | Startup only: SDK monotonic time or host `system` time. See [timestamps](feedback.md). |
 | `cmd_timeout` | `6.0` | Time without accepted targets before slow-speed fallback, seconds |
 | `slow_max_velocity` | `0.5` | Startup, homing, and recovery speed, rad/s |
-| `normal_max_velocity` | Unset | Normal speed in rad/s; defaults to 2.0 for H75 and 3.0 for other models |
+| `normal_max_velocity` | Unset | Normal speed in rad/s; H75 Pro defaults to 1.83; H75 defaults to 2.0, others to 3.0 |
 | `startup_delay` | `2.0` | Delay from the first accepted target to normal speed, seconds |
 | `filter_window` | `1` | Moving-average window; 1 disables smoothing |
 
@@ -24,14 +25,22 @@ These are the repository's current YAML values, **not all node defaults**.
 
 Run `ros2 param set /left_arm_node joint_state_hz 300.0` to change the SDK polling target without restarting. ROS publishes when a new complete snapshot arrives.
 
+<a id="h75-pro"></a>
+
+## H75 Pro
+
+Use Arm and Transport SDK 2.1.0 together. Set `arm_type: h75_pro` in the YAML for manual single- or dual-arm launch. H75 and Pro share the same protocol. Discovery reports `h75` and overrides YAML; do not enable discovery for Pro.
+
+Both H75 models use [PP speed management](topics.md#speed-management) in ROS. Pro requires a matching build with PP enable, drive profile, fault reset and drive zero calibration support. All seven software offsets default to zero. The former fixture-specific J2 offset is no longer applied: check the mechanical reference when upgrading existing workspaces.
+
 ## CAN Discovery
 
 With an Arm SDK that provides `discover_arms()`, use the dedicated launch file for automatic discovery:
 
 ```bash
-ros2 launch linker_arm_ros2 discover_arms.launch.py
+python "$(command -v ros2)" launch linker_arm_ros2 discover_arms.launch.py
 # Scan only the specified interfaces
-ros2 launch linker_arm_ros2 discover_arms.launch.py channels:=can0,can1
+python "$(command -v ros2)" launch linker_arm_ros2 discover_arms.launch.py channels:=can0,can1
 ```
 
 Omit `channels` to scan all active Linux SocketCAN interfaces. Down links are reported as `interface_down` and left untouched.
@@ -68,7 +77,7 @@ Current launch files do not forward `world_frame` or `tcp_offset` from YAML. Set
 
 - `joint_state_hz`, `feedback_timeout`, and `cmd_timeout` must be finite and positive.
 - `startup_delay` must be finite and nonnegative; `filter_window` must be a positive integer.
-- H75 uses the SDK's default joint speed cap (currently 2.0 rad/s); other models retain the 50 rad/s ROS parameter bound. `slow_max_velocity` must be positive and `normal_max_velocity` may be zero. For H75, remove an existing `normal_max_velocity: 3.0` setting or set it to at most 2.0. With auto-discovery, each node validates against its detected model.
+- H75 uses the SDK's default joint speed cap (currently 2.0 rad/s); H75 Pro uses the J3/J4 common limit of 1.83 rad/s; other models retain the 50 rad/s ROS parameter bound. `slow_max_velocity` must be positive and `normal_max_velocity` may be zero. For H75, remove an existing `normal_max_velocity: 3.0` setting or set it to at most 2.0. With auto-discovery, each node validates against its detected model.
 - `position_kp` must be finite, nonnegative, and representable as float32. `tcp_offset` must contain three finite numbers.
 - Model, side, and frame must be valid; the interface name must be nonempty; startup switches must be booleans.
 

@@ -1,6 +1,6 @@
 # Feedback Validity and Timestamps
 
-The node reads the SDK's immutable `get_snapshot()` cache without issuing CAN requests. A complete snapshot requires fresh position, velocity, and torque across all seven joints. For H75, measured current replaces torque when checking freshness and `effort` is empty.
+The node reads the SDK's immutable `get_snapshot()` cache without issuing CAN requests. A complete snapshot requires fresh position, velocity, and torque across all seven joints. For H75 and H75 Pro, measured current replaces torque when checking freshness and `effort` is empty.
 
 ## Pausing and Recovering
 
@@ -19,11 +19,11 @@ Missing feedback does not prove that target writes failed. Motors may still exec
 
 ## What `header.stamp` Means
 
-In both hardware and simulation, the node uses the SDK snapshot's `captured_at`: the **oldest host reception time in that seven-joint snapshot**. The node serializes the monotonic time into `sec` and `nanosec` without converting it to wall time or ROS `/clock`. H75 uses measured current to complete the SDK snapshot, so its reception time contributes to the stamp even though ROS `effort` is empty.
+The timestamp represents the oldest host reception in the complete seven-axis SDK snapshot. On H75 and H75 Pro, measured current contributes to the timestamp even though the published effort array is empty.
 
-- Each snapshot is published once. The message preserves the interval between different snapshots to nanosecond precision.
-- `use_sim_time` does not change feedback stamps. A missing, paused, or jumping `/clock` does not stop publication while the SDK provides complete, fresh snapshots.
-- Consumers can use these stamps to measure feedback intervals on the same host. Do not compare them directly with Unix time, `node.get_clock().now()`, another host's stamps, or TF and sensor messages in other clock domains.
+- Default `feedback_stamp_clock: monotonic`: publish the original SDK timestamp. Compare intervals only on the same host; do not subtract it from Unix or ROS time.
+- For real hardware with Hand ROS 2, set `feedback_stamp_clock: system` in `arm_config.yaml` and leave Hand `use_sim_time` off. The arm applies the current system-minus-monotonic offset to the original capture instant, preserving sample age. Synchronize clocks across hosts. A system clock step during acquisition can skew the estimate.
+- Select the clock at startup. Neither option follows simulated `/clock`. Feedback timeouts and scheduling always use monotonic time. Arm positions are radians; Hand joint feedback is raw and requires a calibrated mapping for conversion.
 
 The SDK preserves the original host reception time passed from the transport reception/dispatch entry point instead of relabelling queued feedback with its later decode time. This is still not an embedded sampling timestamp and cannot measure firmware or driver buffering before that recording point.
 
@@ -31,7 +31,7 @@ The SDK preserves the original host reception time passed from the transport rec
 
 ## Shared publication and polling rate
 
-The SDK polls at `joint_state_hz`. A new, complete and fresh seven-joint snapshot wakes the publisher; no new sample means no message. H75 keeps measured current in the SDK and leaves ROS `effort` empty.
+The SDK polls at `joint_state_hz`. A new, complete and fresh seven-joint snapshot wakes the publisher; no new sample means no message. H75 and H75 Pro keep measured current in the SDK and leave ROS `effort` empty.
 
 Standalone nodes may explicitly set `LINKERBOT_ARM_FREEZE_GC=1`: collect once after initialization, freeze existing objects, then unfreeze at shutdown. SDK imports and embedded ArmNode instances never change application GC settings. Frozen reference cycles remain until unfreeze; assess long-term memory use. New objects still undergo collection. This reduces measured GC pauses but is not a hard real-time guarantee.
 
@@ -43,7 +43,7 @@ When investigating isolated long intervals, correlate query submission, kernel r
 To enable the existing option while retaining the configured model, CAN interface, and rates:
 
 ```bash
-LINKERBOT_ARM_FREEZE_GC=1 ros2 launch linker_arm_ros2 single_arm.launch.py
+LINKERBOT_ARM_FREEZE_GC=1 python "$(command -v ros2)" launch linker_arm_ros2 single_arm.launch.py
 ```
 
 This setting does not switch query protocols, change default rates, or change enable/homing configuration. Applications embedding the SDK continue to own their process-wide GC policy.

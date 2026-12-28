@@ -68,8 +68,8 @@ def setup(monkeypatch, snapshot_for):
     node.test_time = 10.0
     monkeypatch.setattr(
         node,
-        "get_clock",
-        lambda: SimpleNamespace(
+        "_control_clock",
+        SimpleNamespace(
             now=lambda: Time(seconds=node.test_time), ros_time_is_active=True
         ),
     )
@@ -135,7 +135,7 @@ def start_blocked(setup, phase):
             node._slow_speed_ready = False
     spin_until(setup.executor, setup.entered.is_set)
     assert not setup.release.is_set()
-    assert node._tasks.configuring_speed
+    assert node._tasks.accepting_commands
     assert setup.speed_threads[0] is not threading.current_thread()
 
 
@@ -262,6 +262,7 @@ def test_worker_start_failure_remains_retryable_and_replaces_pending(
         setup.node._cmd_callback(message(0.4))
     assert not setup.node._tasks.busy and setup.node._speed_recovery_pending
     setup.sdk.set_angles.assert_not_called()
+    setup.node.test_time += 0.05
     setup.node._cmd_callback(message(0.8))
     spin_until(setup.executor, lambda: not setup.node._tasks.busy)
     setup.sdk.set_angles.assert_called_once_with([0.8] * 7)
@@ -300,7 +301,7 @@ def test_new_target_supersedes_pending_at_speed_worker_completion(
     else:
         node._update_speed_mode()
     assert finished.wait(2)
-    assert node._tasks.configuring_speed
+    assert node._tasks.accepting_commands
     node._cmd_callback(message(0.4))
     assert node._pending_command[0] == [0.4] * 7
     release.set()
@@ -383,3 +384,105 @@ def test_stop_clears_pending_at_speed_worker_completion(
     assert node._halted is not disable
     assert node._pending_command is None
     assert node._filter_buffers == [[]] * 7
+
+
+@pytest.mark.parametrize("stop_name", ["emergency_stop", "disable"])
+def test_pro_target_cache_refresh_does_not_block_stop_or_feedback(setup, stop_name):
+    node, sdk, executor = setup.node, setup.sdk, setup.executor
+    node._pro = True
+    sdk.read_feedback_health.side_effect = sdk.get_snapshot
+    node._slow_speed_ready = True
+    sdk.set_angles.side_effect = setup.blocked
+    command(setup, message(0.1))
+    spin_until(executor, setup.entered.is_set)
+    assert setup.speed_threads[0] is not threading.current_thread()
+    for value in (0.3, 0.6, 0.9):
+        command(setup, message(value))
+    assert node._pending_command[0] == [0.9] * 7
+    published = node.state_pub.publish.call_count
+    client = node.create_client(Trigger, "/arm_node/" + stop_name)
+    assert client.wait_for_service(timeout_sec=1)
+    stop = client.call_async(Trigger.Request())
+    spin_until(executor, setup.stopped.is_set)
+    spin_until(executor, lambda: node.state_pub.publish.call_count > published)
+    assert not setup.release.is_set()
+    setup.release.set()
+    spin_until(executor, stop.done)
+    assert stop.result().success
+    sdk.set_angles.assert_called_once_with([0.1] * 7)
+    assert not node.has_first_cmd and node._pending_command is None
+
+
+def test_pro_worker_reused_and_drops_expired_targets(setup, wait_for_tasks):
+    node, sdk = setup.node, setup.sdk
+    node._pro = True
+    node._slow_speed_ready = True
+    sdk.read_feedback_health.side_effect = sdk.get_snapshot
+    threads = []
+    sdk.set_angles.side_effect = lambda values: threads.append(
+        threading.current_thread()
+    )
+    for value in (0.1, 0.2, 0.3):
+        command(setup, message(value))
+        wait_for_tasks(node)
+    assert len(threads) == 3 and len(set(threads)) == 1
+    assert 0 < sdk.set_target_age.call_args.args[0] <= node.cmd_timeout
+    sdk.set_target_age.side_effect = setup.blocked
+    command(setup, message(0.4))
+    spin_until(setup.executor, setup.entered.is_set)
+    node.cmd_timeout = 1e-6
+    setup.release.set()
+    wait_for_tasks(node)
+    assert len(threads) == 3
+
+
+def test_stuck_target_keeps_connection_until_shutdown_retry(setup, monkeypatch):
+    node, sdk = setup.node, setup.sdk
+    node._pro = True
+    node._slow_speed_ready = True
+    sdk.read_feedback_health.side_effect = sdk.get_snapshot
+    sdk.set_angles.side_effect = setup.blocked
+    command(setup, message(0.1))
+    spin_until(setup.executor, setup.entered.is_set)
+    monkeypatch.setattr(node._tasks, "JOIN_TIMEOUT", 0.05)
+    with pytest.raises(RuntimeError, match="Target worker did not stop"):
+        node.destroy_node()
+    sdk.close.assert_not_called()
+    setup.release.set()
+    node.destroy_node()
+    sdk.close.assert_called_once()
+
+
+def test_stop_interrupts_pro_resume_readback(setup):
+    node, sdk, executor = setup.node, setup.sdk, setup.executor
+    node._pro = node._halted = True
+    sdk.read_feedback_health.side_effect = sdk.get_snapshot
+    sdk.resume.side_effect = lambda: setup.blocked(None)
+    resume = executor.create_task(
+        node._srv_resume(Trigger.Request(), Trigger.Response())
+    )
+    spin_until(executor, setup.entered.is_set)
+    stop = executor.create_task(
+        node._srv_emergency_stop(Trigger.Request(), Trigger.Response())
+    )
+    spin_until(executor, setup.stopped.is_set)
+    setup.release.set()
+    spin_until(executor, lambda: stop.done() and resume.done())
+    assert stop.result().success and not resume.result().success
+    assert node._halted and node.cmd_sub is None
+    sdk.require_enabled.assert_not_called()
+
+
+def test_busy_pro_stream_still_schedules_normal_speed(setup, wait_for_tasks):
+    node, sdk = setup.node, setup.sdk
+    node._pro = True
+    sdk.read_feedback_health.side_effect = sdk.get_snapshot
+    node._cmd_callback(message(0.1))
+    wait_for_tasks(node)
+    node.test_time += 1.0
+    node.startup_delay = 0.5
+    node._cmd_callback(message(0.3))
+    wait_for_tasks(node)
+    assert node.normal_speed_active
+    sdk.set_velocities.assert_called_with([node.normal_max_velocity] * 7)
+    sdk.set_angles.assert_called_with([0.2] * 7)

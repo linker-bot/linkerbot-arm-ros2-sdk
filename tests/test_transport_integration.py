@@ -3,6 +3,7 @@
 import struct
 import threading
 import time
+from queue import Empty, Queue
 from types import SimpleNamespace
 
 import can
@@ -56,6 +57,29 @@ class FakeDriver:
         self.callbacks.clear()
 
 
+class FakeVirtualBus(FakeDriver):
+    """Replace only the Python virtual bus under the native C++ transport."""
+
+    def __init__(self):
+        super().__init__()
+        self.incoming = Queue()
+
+    def send(self, message, **kwargs):
+        self.send_now(message)
+
+    def recv(self, timeout):
+        try:
+            return self.incoming.get(timeout=timeout)
+        except Empty:
+            return None
+
+    def feed(self, message):
+        self.incoming.put(message)
+
+    def shutdown(self):
+        self.stop()
+
+
 @pytest.fixture(autouse=True)
 def forbid_hardware(monkeypatch):
     def forbidden(*args, **kwargs):
@@ -67,14 +91,27 @@ def forbid_hardware(monkeypatch):
 
 @pytest.fixture
 def ros_node(monkeypatch, wait_for_tasks):
-    driver = FakeDriver()
+    try:
+        import linkerbot_transport.native as native_transport
+    except ModuleNotFoundError as error:
+        if error.name != "linkerbot_transport.native":
+            raise
+        driver = FakeDriver()
 
-    def transport(name, backend, **kwargs):
-        return CANTransport(
-            name, backend, dispatcher_factory=lambda on_error: driver, **kwargs
-        )
+        def transport(name, backend, **kwargs):
+            return CANTransport(
+                name, backend, dispatcher_factory=lambda on_error: driver, **kwargs
+            )
 
-    monkeypatch.setattr(sdk_can, "CANTransport", transport)
+        monkeypatch.setattr(sdk_can, "CANTransport", transport)
+    else:
+        driver = FakeVirtualBus()
+
+        def open_virtual(*, interface, **kwargs):
+            assert interface == "virtual"
+            return driver
+
+        monkeypatch.setattr(native_transport, "open_bus", open_virtual)
     connection = sdk_can.ManagedCANDispatcher("regression", "virtual", "a7", "left")
     # Skip discovery/kinematics construction, retain the actual SDK public
     # methods, motor encoders, receipt waits, transport scheduler and RX route.
@@ -177,7 +214,7 @@ def test_new_target_supersedes_pending_before_physical_send(
     first.position = [0.2] * 7
     node._cmd_callback(first)
     assert finished.wait(2)
-    assert node._tasks.configuring_speed
+    assert node._tasks.accepting_commands
     pending = JointState()
     pending.position = [0.4] * 7
     node._cmd_callback(pending)
@@ -230,6 +267,8 @@ def test_home_physical_speed_failure_requires_complete_retry(ros_node):
     drain(connection)
     driver.sent.clear()
     driver.failure = None
+    # Wait for the failed profile's bounded recovery delay.
+    wait_until(lambda: node._control_clock.now().nanoseconds >= node._speed_retry_at)
     command(node, 0.8)
     drain(connection)
     assert connection._last_target_receipt is not receipt
@@ -285,8 +324,10 @@ def test_old_queued_feedback_is_suppressed(ros_node):
             can.Message(arbitration_id=61, is_extended_id=False, data=[0x01, 1])
         )
         assert blocked.wait(2)
+        delivered = connection._route.get_health().delivered
+        fields = (SensorType.POSITION, SensorType.VELOCITY, SensorType.TORQUE)
         for mid in range(61, 68):
-            for cmd in (SensorType.POSITION, SensorType.VELOCITY, SensorType.TORQUE):
+            for cmd in fields:
                 driver.feed(
                     can.Message(
                         arbitration_id=mid,
@@ -294,6 +335,13 @@ def test_old_queued_feedback_is_suppressed(ros_node):
                         data=bytes([cmd]) + struct.pack("<f", 0.25),
                     )
                 )
+        # The native reader receives asynchronously. Age the complete batch
+        # after it reached the receive queue, while SDK callbacks are blocked.
+        wait_until(
+            lambda: (
+                connection._route.get_health().delivered == delivered + 7 * len(fields)
+            )
+        )
         last_rx = connection._transport.get_health().last_successful_rx_s
         time.sleep(0.65)
         assert time.monotonic() - last_rx > node.feedback_timeout

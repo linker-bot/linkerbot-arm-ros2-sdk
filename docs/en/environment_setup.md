@@ -1,10 +1,10 @@
 # Arm ROS2 User Manual
 
-`linker_arm_ros2` connects the arm Python SDK to ROS2 through seven-joint target topics, joint-state topics, and lifecycle services. It supports left and right A7, A7 Lite, and P7 arms.
+`linker_arm_ros2` connects the arm Python SDK to ROS2 through seven-joint target topics, joint-state topics, and lifecycle services. It supports left and right A7, A7 Lite, P7, H75, and H75 Pro arms.
 
 ## Quick Start
 
-[Installation and Build](INSTALLATION.md): choose Humble or Jazzy, install the latest SDK and Transport from `main`, and build the ROS2 package. Then connect the device and choose its model guide.
+[Installation and Build](INSTALLATION.md): choose Humble or Jazzy, install the paired SDK, and build the ROS2 package. Then connect the device and choose its model guide.
 
 Startup opens polling. Enable and home are separate services.
 
@@ -40,14 +40,14 @@ Model guides refer to these shared interface references:
 - [Lifecycle Services](services.md): enable, disable, home, software stop, reset errors, and calibrate zero.
 - [Feedback Validity](feedback.md): publication pauses, recovery, and `header.stamp` semantics.
 
-ROS2 does not yet support H75 or expose all SDK control modes or Cartesian kinematics interfaces.
+For H75 Pro, use the [manual configuration](configuration.md#h75-pro). ROS2 exposes joint control, not the full set of SDK modes or Cartesian kinematics.
 
 ## Further Information
 
 - [Calibration and Diagnostic Tools](tools.md): CAN detection, zero calibration, and SDK lifecycle checks.
 - [Testing and Docker Validation](testing.md): checks without hardware, Humble/Jazzy tests, and validation limits.
 - [Troubleshooting](troubleshooting.md): installation, startup, data, and control problems.
-- [Updating Sources](sdk_update.md): update ROS2, SDK, and Transport from `main`.
+- [Updating Sources](sdk_update.md): update ROS2, the paired SDK, and transport.
 
 ### Project Names
 

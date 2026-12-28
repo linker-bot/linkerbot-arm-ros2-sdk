@@ -6,7 +6,7 @@
 按 YAML 启动配置中的左右臂。
 
 用法：
-  ros2 launch linker_arm_ros2 dual_arm.launch.py
+  python "$(command -v ros2)" launch linker_arm_ros2 dual_arm.launch.py
 """
 
 from ament_index_python.packages import get_package_share_directory

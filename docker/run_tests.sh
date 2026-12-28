@@ -25,6 +25,7 @@ test -f "$(python "$(command -v ros2)" pkg prefix linker_arm_ros2)/share/linker_
 # Argument discovery evaluates launch descriptions without starting arm nodes.
 python "$(command -v ros2)" launch linker_arm_ros2 single_arm.launch.py --show-args
 python "$(command -v ros2)" launch linker_arm_ros2 dual_arm.launch.py --show-args
+python "$(command -v ros2)" launch linker_arm_ros2 discover_arms.launch.py --show-args
 
 python /usr/bin/colcon --log-base /results/colcon-log test \
     --packages-select linker_arm_ros2 --event-handlers console_direct+ \

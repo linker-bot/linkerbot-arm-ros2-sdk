@@ -26,10 +26,12 @@ python -c "import linkerbot_arm; print(linkerbot_arm.__file__)"
 An importable `linkerbot_arm` takes precedence over source environment variables. For source loading, set:
 
 ```bash
-export LINKERBOT_ARM_SRC=/absolute/path/to/linkerbot-arm-python/src
+export LINKERBOT_ARM_SRC=/absolute/path/to/linkerbot-arm-python-sdk/src
 ```
 
-The repository root is also accepted, but this does not override an already importable SDK. Restart Python/the node after changing the source. Automatic discovery recognizes only the older `linkerbot-arm` directory name; install the renamed checkout or specify its path. `LINKERBOT_SDK_SRC` is a deprecated alias, not a loader for the old `linkerbot` aggregate package. Reinstall from the current manifest if `home_cancellable` / `wait_for_snapshot` are missing.
+The repository root is also accepted, but this does not override an already importable SDK. Restart Python/the node after changing the source. Automatic discovery recognizes only the older `linkerbot-arm` directory name; install the renamed checkout or specify its path. `LINKERBOT_SDK_SRC` is a deprecated alias, not a loader for the old `linkerbot` aggregate package.
+
+If `home_cancellable`, `wait_for_snapshot`, or the Arm C++ bindings are missing, follow the [installation instructions](INSTALLATION.md#paired-sdk) to reinstall the matching SDK and Transport for your environment, then run `scripts/check_ros_environment.py`.
 
 ## CAN or Motor Initialization Fails
 

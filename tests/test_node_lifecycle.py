@@ -55,6 +55,9 @@ class FakeArm:
     def calibrate_zero(self):
         self._call("calibrate")
 
+    def set_target_age(self, age):
+        self.target_age = age
+
     def set_angles(self, values):
         self._call("target")
 
@@ -347,3 +350,139 @@ def test_failed_node_close_can_be_retried(context):
         node.destroy_node()
     assert node._connection_closed
     assert sdk.calls.count("close") == 2
+
+
+def test_stop_interrupts_pro_calibration_while_disabled(context):
+    sdk = context
+    stopped = threading.Event()
+
+    def calibrate(*, cancel_event):
+        sdk.started.set()
+        assert stopped.wait(1) and cancel_event.is_set()
+        sdk._call("interrupted")
+
+    sdk.calibrate_zero = calibrate
+    sdk.emergency_stop = stopped.set
+    node = arm_node.ArmNode()
+    node._pro = True
+    try:
+        calibration = node._tasks.submit(node._calibrate)
+        assert sdk.started.wait(1)
+        stop = node._tasks.submit(
+            lambda cancel: node._stop(cancel, disable=False), stop=True
+        )
+        assert _wait_future(stop) and stop.result()[0]
+        assert _wait_future(calibration) and not calibration.result()[0]
+        assert sdk.calls == ["interrupted"]
+    finally:
+        stopped.set()
+        node.destroy_node()
+
+
+def test_disable_preempts_enable_readback_and_no_late_reopen(context):
+    sdk = context
+    checking = threading.Event()
+    disabled = threading.Event()
+    original_disable = sdk.disable
+
+    def readback(**kwargs):
+        checking.set()
+        assert disabled.wait(1)
+
+    def disable():
+        original_disable()
+        disabled.set()
+
+    sdk.require_enabled = readback
+    sdk.disable = disable
+    node = arm_node.ArmNode()
+    try:
+        activation = node._tasks.submit(node._enable)
+        assert checking.wait(1)
+        stop = node._tasks.submit(
+            lambda cancel: node._stop(cancel, disable=True), stop=True
+        )
+        assert _wait_future(stop) and stop.result()[0]
+        assert _wait_future(activation) and not activation.result()[0]
+        assert sdk.calls == ["enable", "disable"]
+        assert not node.enabled and not node._may_be_enabled
+    finally:
+        disabled.set()
+        node.destroy_node()
+
+
+@pytest.mark.parametrize(
+    "operation", ["enable", "pro_enable", "kp", "calibrate", "pro_home"]
+)
+@pytest.mark.parametrize("stop_name", ["emergency_stop", "disable"])
+def test_stop_reaches_sdk_before_blocked_drive_operation_returns(
+    context, operation, stop_name
+):
+    sdk = context
+    node = arm_node.ArmNode()
+    node._pro = operation.startswith("pro_")
+    node.enabled = operation == "pro_home"
+    stopped = threading.Event()
+    sdk.require_enabled = Mock()
+    sdk.move_j = Mock()
+
+    def blocked(*args):
+        sdk.started.set()
+        if not sdk.release.wait(2):
+            raise TimeoutError("test did not release drive operation")
+
+    setattr(sdk, stop_name, stopped.set)
+    if operation == "pro_home":
+        sdk.set_velocities = blocked
+        action = node._home
+    elif operation == "calibrate":
+        sdk.calibrate_zero = blocked
+        action = node._calibrate
+    else:
+        setattr(sdk, "set_position_kps" if operation == "kp" else "enable", blocked)
+        action = node._enable
+
+    try:
+        future = node._tasks.submit(action)
+        assert sdk.started.wait(1)
+        stop = node._tasks.submit(
+            lambda cancel: node._stop(cancel, disable=stop_name == "disable"), stop=True
+        )
+        assert stopped.wait(1)
+        sdk.release.set()
+        assert _wait_future(stop) and stop.result()[0]
+        assert _wait_future(future) and not future.result()[0]
+        sdk.move_j.assert_not_called()
+        if operation != "kp":
+            sdk.require_enabled.assert_not_called()
+        assert "kp" not in sdk.calls
+        if stop_name == "emergency_stop":
+            assert node._halted and node.cmd_sub is None
+        else:
+            assert not node.enabled and not node._may_be_enabled
+    finally:
+        sdk.release.set()
+        node.destroy_node()
+
+
+def test_pro_shutdown_while_setting_home_speed_does_not_start_motion(context):
+    sdk = context
+    node = arm_node.ArmNode()
+    node._pro = node.enabled = True
+    sdk.move_j = Mock()
+
+    def blocked(values):
+        sdk.started.set()
+        assert sdk.release.wait(1)
+
+    sdk.set_velocities = blocked
+    sdk.disable = sdk.release.set
+    try:
+        future = node._tasks.submit(node._home)
+        assert sdk.started.wait(1)
+        node.destroy_node()
+        assert _wait_future(future) and not future.result()[0]
+        sdk.move_j.assert_not_called()
+    finally:
+        sdk.release.set()
+        node.destroy_node()

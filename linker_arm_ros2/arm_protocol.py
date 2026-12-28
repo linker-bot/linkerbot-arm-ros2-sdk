@@ -48,6 +48,9 @@ class ArmProtocol(ABC):
         """
         return None
 
+    def require_enabled(self, *, allow_stopped: bool = False) -> None:
+        """Raise on incomplete activation if the adapter has measured readback."""
+
     @abstractmethod
     def disable(self) -> None:
         """失能所有关节电机，电机进入自由状态。"""
@@ -58,6 +61,9 @@ class ArmProtocol(ABC):
 
     # ── 运动控制 ─────────────────────────────────────────────────
 
+    def set_target_age(self, seconds: float | None) -> None:
+        """Limit time in SDK target admission and the CAN queue when supported."""
+
     @abstractmethod
     def set_angles(self, target_joints: list[float]) -> None:
         """直接下发目标角度到各电机（流式控制用）。
@@ -67,8 +73,14 @@ class ArmProtocol(ABC):
         """
 
     @abstractmethod
-    def move_j(self, target_joints: list[float], *, blocking: bool = True) -> None:
+    def move_j(
+        self, target_joints: list[float], *, blocking: bool = True, max_velocity=None
+    ) -> None:
         """关节空间点到点运动（有 motion guard，运动中禁止再次调用）。"""
+
+    def wait_motion_done(self) -> None:
+        """Wait for an asynchronous move and surface execution errors."""
+        raise NotImplementedError("This adapter does not support asynchronous motions")
 
     @abstractmethod
     def home(self, *, blocking: bool = True) -> None:
@@ -109,8 +121,8 @@ class ArmProtocol(ABC):
     def read_feedback_health(self):
         """Return immutable joint feedback with host monotonic reception times.
 
-        Must support ``joints``, ``connected``, ``oldest_received_at`` and
-        ``is_fresh(max_age_s, now=...)`` (see linkerbot_arm.ArmFeedback).
+        Return ArmFeedback, or the complete ArmSnapshot on H75 Pro.
+        Both provide ``connected`` and ``is_fresh(max_age_s, now=...)``.
         Never emulate freshness by timestamping the legacy numeric getters.
         """
         raise NotImplementedError("This adapter does not support feedback freshness")
@@ -138,7 +150,7 @@ class ArmProtocol(ABC):
     # ── 标定 ─────────────────────────────────────────────────────
 
     @abstractmethod
-    def calibrate_zero(self) -> None:
+    def calibrate_zero(self, *, cancel_event=None) -> None:
         """将当前位置设为关节零位。
 
         不是所有机型都支持此操作，不支持时应抛出 NotImplementedError。

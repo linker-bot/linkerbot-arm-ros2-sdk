@@ -1,6 +1,6 @@
 # 配置参数
 
-launch 从安装空间的 `config/arm_config.yaml` 读取配置。修改源码配置后[重新构建并启动](getting_started.md#configure)。参数在节点初始化时读取，当前不支持通过 `ros2 param set` 动态更新控制行为。
+launch 从安装空间的 `config/arm_config.yaml` 读取配置。修改源码配置后[重新构建并启动](getting_started.md#configure)。仅 `joint_state_hz` 可在线调整，其他配置在启动时生效。
 
 ## YAML 配置
 
@@ -8,15 +8,16 @@ launch 从安装空间的 `config/arm_config.yaml` 读取配置。修改源码�
 
 | 配置键 | 当前值 | 含义 |
 | --- | --- | --- |
-| `arm_type` | `"a7lite"` | `a7`、`a7lite`、`p7`、`h75` |
+| `arm_type` | `"a7lite"` | `a7`、`a7lite`、`p7`、`h75`、`h75_pro` |
 | `left_arm` | `"can4"` | 左臂 SocketCAN 接口 |
 | `right_arm` | `"can2"` | 右臂 SocketCAN 接口 |
 | `position_kp` | `25.0` | A7 Lite 位置环 KP，仅该型号生效 |
-| `joint_state_hz` | `100.0` | SDK 联合反馈目标（Hz），可在线修改；Lite 上限 400，其他型号 500 |
+| `joint_state_hz` | `100.0` | SDK 联合反馈目标（Hz），可在线修改；含 A7 Lite 在内上限 500，实际受 SDK 版本限制 |
 | `feedback_timeout` | `0.5` | 反馈最大主机接收年龄，秒 |
+| `feedback_stamp_clock` | `monotonic` | 启动时选择 SDK 单调时钟或主机系统时间 `system`，详见[反馈时间戳](feedback.md)。 |
 | `cmd_timeout` | `6.0` | 无有效目标后的慢速回退时间，秒 |
 | `slow_max_velocity` | `0.5` | 启动、回零与恢复速度，rad/s |
-| `normal_max_velocity` | 未设置 | 正常速度，rad/s；省略时 H75 为 2.0，其他型号为 3.0 |
+| `normal_max_velocity` | 未设置 | 正常速度，rad/s；H75 Pro 默认 1.83；H75 默认 2.0，其他默认 3.0 |
 | `startup_delay` | `2.0` | 首次有效目标后切正常速度的延时，秒 |
 | `filter_window` | `1` | 滑动平均窗口；1 表示不平滑 |
 
@@ -24,14 +25,22 @@ launch 从安装空间的 `config/arm_config.yaml` 读取配置。修改源码�
 
 运行中可执行 `ros2 param set /left_arm_node joint_state_hz 300.0`，右臂替换为对应节点名。修改的是 SDK 轮询目标，ROS 会在收到新完整快照时发布。
 
+<a id="h75-pro"></a>
+
+## H75 Pro
+
+使用配套的 Arm 和 Transport SDK 2.1.0。单臂或双臂手动启动时在 YAML 指定 `arm_type: h75_pro`。H75 与 Pro 的协议相同，自动发现会按 `h75` 处理并覆盖 YAML；Pro 请勿开启自动发现。
+
+H75 和 Pro 的 ROS 节点都使用 [PP 速度管理](topics.md#speed-management)。Pro 需要包含 PP 使能、速度设置、清错和驱动标零功能的配套构建。七轴默认软件零偏均为 0，按驱动零位换算。此前基于现场两台设备的 J2 偏移不再自动应用，升级旧工作空间时须重新核对机械零位。
+
 ## CAN 自动发现
 
 安装提供 `discover_arms()` 的 Arm SDK 后，推荐使用专用入口自动发现：
 
 ```bash
-ros2 launch linker_arm_ros2 discover_arms.launch.py
+python "$(command -v ros2)" launch linker_arm_ros2 discover_arms.launch.py
 # 仅扫描指定接口
-ros2 launch linker_arm_ros2 discover_arms.launch.py channels:=can0,can1
+python "$(command -v ros2)" launch linker_arm_ros2 discover_arms.launch.py channels:=can0,can1
 ```
 
 省略 `channels` 会扫描所有已启用的 Linux SocketCAN 接口。未启用的接口只报告 `interface_down`，不会改动系统接口配置。
@@ -68,7 +77,7 @@ ros2 run linker_arm_ros2 arm_node --ros-args \
 
 - `joint_state_hz`、`feedback_timeout`、`cmd_timeout` 必须为有限正数。
 - `startup_delay` 为有限非负数，`filter_window` 为正整数。
-- H75 使用 SDK 默认关节速度上限（当前 2.0 rad/s）；其他型号的 ROS 参数上限仍为 50 rad/s。`slow_max_velocity` 必须为正，`normal_max_velocity` 可以为零。旧 H75 配置若显式填了 `normal_max_velocity: 3.0`，请改为不超过 2.0 或删除该项。选用自动发现时，节点分别按实际发现的机型校验。
+- H75 使用 SDK 默认关节速度上限（当前 2.0 rad/s）；H75 Pro 采用 J3/J4 的共同上限 1.83 rad/s；其他型号的 ROS 参数上限仍为 50 rad/s。`slow_max_velocity` 必须为正，`normal_max_velocity` 可以为零。旧 H75 配置若显式填了 `normal_max_velocity: 3.0`，请改为不超过 2.0 或删除该项。选用自动发现时，节点分别按实际发现的机型校验。
 - `position_kp` 为可编码为 float32 的有限非负数；`tcp_offset` 必须包含三个有限数值。
 - 型号、侧别、坐标系必须合法，接口名不得为空，启动开关须为布尔值。
 

@@ -26,10 +26,12 @@ python -c "import linkerbot_arm; print(linkerbot_arm.__file__)"
 正常可导入的 `linkerbot_arm` 优先于源码环境变量。需源码加载时可设置：
 
 ```bash
-export LINKERBOT_ARM_SRC=/absolute/path/to/linkerbot-arm-python/src
+export LINKERBOT_ARM_SRC=/absolute/path/to/linkerbot-arm-python-sdk/src
 ```
 
-也接受仓库根目录，但不会覆盖已可导入的 SDK。修改来源后重启 Python/节点。自动发现只识别旧目录名 `linkerbot-arm`；新目录名应安装或显式设置路径。旧 `LINKERBOT_SDK_SRC` 只是兼容别名，不加载旧 `linkerbot` 聚合包。缺少 `home_cancellable` / `wait_for_snapshot` 时按当前源码清单重新安装。
+也接受仓库根目录，但不会覆盖已可导入的 SDK。修改来源后重启 Python/节点。自动发现只识别旧目录名 `linkerbot-arm`；新目录名应安装或显式设置路径。旧 `LINKERBOT_SDK_SRC` 只是兼容别名，不加载旧 `linkerbot` 聚合包。
+
+缺少 `home_cancellable` / `wait_for_snapshot` 或 Arm C++ 绑定时，按[安装说明](INSTALLATION.md#paired-sdk)重新安装当前环境所用的配套 SDK 和 Transport，再运行 `scripts/check_ros_environment.py`。
 
 ## CAN 或电机初始化失败
 

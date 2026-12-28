@@ -44,11 +44,18 @@ class SnapshotFeed:
 
 
 @pytest.mark.parametrize(
-    "model, use_sim_time",
-    [("a7", False), ("p7", False), ("a7lite", False), ("h75", False), ("a7lite", True)],
+    "model, use_sim_time, clock",
+    [
+        ("a7", False, "monotonic"),
+        ("p7", False, "monotonic"),
+        ("a7lite", False, "monotonic"),
+        ("h75", False, "monotonic"),
+        ("a7lite", True, "monotonic"),
+        ("a7", False, "system"),
+    ],
 )
 def test_snapshot_events_publish_fresh_revisions_and_rate_is_mutable(
-    monkeypatch, model, use_sim_time
+    monkeypatch, model, use_sim_time, clock
 ):
     feed = SnapshotFeed(h75=model == "h75")
     fake = Mock(wraps=feed)
@@ -73,6 +80,8 @@ def test_snapshot_events_publish_fresh_revisions_and_rate_is_mutable(
             "joint_state_hz:=10.0",
             "-p",
             f"use_sim_time:={str(use_sim_time).lower()}",
+            "-p",
+            f"feedback_stamp_clock:={clock}",
         ]
     )
     node = None
@@ -89,7 +98,8 @@ def test_snapshot_events_publish_fresh_revisions_and_rate_is_mutable(
         node._control_loop()
         publisher.assert_not_called()
 
-        feed.push()
+        wall_ns = time.time_ns()
+        feed.push(captured_at=time.monotonic() - 0.1)
         # The watcher only wakes the executor; it never publishes directly.
         publisher.assert_not_called()
         deadline = time.monotonic() + 1.0
@@ -101,7 +111,10 @@ def test_snapshot_events_publish_fresh_revisions_and_rate_is_mutable(
         assert list(msg.velocity) == [0.125] * 7
         assert list(msg.effort) == ([] if model == "h75" else [1.25] * 7)
         stamp_ns = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
-        assert stamp_ns == round(feed.snapshot.captured_at * 10**9)
+        if clock == "system":
+            assert wall_ns - 110_000_000 <= stamp_ns <= wall_ns - 90_000_000
+        else:
+            assert stamp_ns == round(feed.snapshot.captured_at * 10**9)
         from rclpy.parameter import Parameter
 
         result = node.set_parameters([Parameter("joint_state_hz", value=200.0)])[0]

@@ -41,8 +41,8 @@ def node(monkeypatch, wait_for_tasks):
     node.wait_for_tasks = lambda: wait_for_tasks(node)
     monkeypatch.setattr(
         node,
-        "get_clock",
-        lambda: SimpleNamespace(now=lambda: Time(seconds=node.test_time)),
+        "_control_clock",
+        SimpleNamespace(now=lambda: Time(seconds=node.test_time)),
     )
     try:
         yield node
@@ -138,6 +138,7 @@ def test_first_speed_failure_blocks_target_and_valid_retry_sets_speed_first(node
     assert node._speed_recovery_pending
     node.arm.set_velocities.side_effect = None
     node.arm.reset_mock()
+    node.test_time += 0.05
     command(node, 0.4)
     assert node.arm.mock_calls == [
         call.set_velocities([node.slow_max_velocity] * 7),
@@ -165,6 +166,7 @@ def test_speed_transition_failure_stays_retryable_and_never_escapes(
     command(node, 0.5)
     node.arm.set_angles.assert_not_called()
     node.arm.set_velocities.side_effect = None
+    node.test_time += 0.05
     node._update_speed_mode()
     node.wait_for_tasks()
     node.arm.set_velocities.assert_called_with([node.slow_max_velocity] * 7)
@@ -189,6 +191,7 @@ def test_failed_target_after_speed_recovery_does_not_resume_old_speed_timer(node
     command(node, 0.4)
     assert accepted_state(node) == before
     assert node._speed_recovery_pending
+    node.test_time += 0.05
     node._update_speed_mode()
     node.wait_for_tasks()
     assert not node.has_first_cmd and not node.normal_speed_active
@@ -242,6 +245,7 @@ def test_timer_recovers_failed_home_before_restarting_stream(node):
         node._home(threading.Event())
     node.arm.set_velocities.side_effect = None
     node.arm.reset_mock()
+    node.test_time += 0.05
     node._update_speed_mode()
     node.wait_for_tasks()
     assert node.arm.mock_calls == [call.set_velocities([node.slow_max_velocity] * 7)]
@@ -349,3 +353,45 @@ def test_invalid_window_fails_before_creating_sdk(node, monkeypatch, window):
     with pytest.raises(ValueError, match="filter_window must be a positive integer"):
         arm_node.ArmNode()
     factory.assert_not_called()
+
+
+def test_speed_failure_retries_are_bounded_and_stop_after_command_timeout(node):
+    command(node, 0.25)
+    node.startup_delay = 0.1
+    node.test_time += 0.2
+    node.arm.reset_mock()
+    node.arm.set_velocities.side_effect = OSError("drive offline")
+    node._control_loop()
+    node.wait_for_tasks()
+    for _ in range(50):
+        node._control_loop()
+        node.wait_for_tasks()
+    node.arm.set_velocities.assert_called_once()
+    node.test_time += 0.05
+    node._control_loop()
+    node.wait_for_tasks()
+    assert node.arm.set_velocities.call_count == 2
+    node.test_time += node.cmd_timeout
+    for _ in range(10):
+        node._control_loop()
+        node.wait_for_tasks()
+    assert node.arm.set_velocities.call_count == 2
+    assert not node.has_first_cmd and not node._slow_speed_ready
+    node.arm.set_angles.assert_not_called()
+    node.arm.set_velocities.side_effect = None
+    command(node, 0.5)
+    node.arm.set_velocities.assert_called_with([node.slow_max_velocity] * 7)
+    node.arm.set_angles.assert_called_once_with([0.5] * 7)
+
+
+def test_speed_retry_keeps_only_the_latest_target(node):
+    node.arm.set_velocities.side_effect = OSError("drive offline")
+    for value in (0.1, 0.2, 0.3):
+        command(node, value)
+    node.arm.set_velocities.assert_called_once()
+    node.arm.set_angles.assert_not_called()
+    node.arm.set_velocities.side_effect = None
+    node.test_time += 0.05
+    node._control_loop()
+    node.wait_for_tasks()
+    node.arm.set_angles.assert_called_once_with([0.3] * 7)

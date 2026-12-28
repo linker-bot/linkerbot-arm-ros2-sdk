@@ -10,6 +10,9 @@ case "$ros_distro" in humble|jazzy) ;; *) echo "Choose humble or jazzy" >&2; exi
 ros2_source=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 sdk_source=$(cd "$2" && pwd)
 transport_source=$(cd "$3" && pwd)
+transport_cpp=$(cd "${LINKERBOT_TRANSPORT_CPP:-$transport_source/../linkerbot-transport-cpp}" && pwd)
+hand_cpp=$(cd "${LINKERBOT_HAND_CPP:-$transport_source/../linkerbot-hand-cpp-sdk}" && pwd)
+arm_cpp=$(cd "${LINKERBOT_ARM_CPP:-$transport_source/../linkerbot-arm-cpp-sdk}" && pwd)
 results_dir=${4:-"$ros2_source/docker/results/$ros_distro"}
 mkdir -p "$results_dir"
 results_dir=$(cd "$results_dir" && pwd)
@@ -31,9 +34,23 @@ cp "$ros2_source/docker/run_tests.sh" "$context_dir/ros2/docker/"
 for item in pyproject.toml README.md LICENSE src tests tools; do
     cp -r "$sdk_source/$item" "$context_dir/sdk/"
 done
-for item in pyproject.toml README.md LICENSE src; do
+for item in pyproject.toml setup.py README.md LICENSE NOTICE src; do
     cp -r "$transport_source/$item" "$context_dir/transport/"
 done
+# Use the full Transport build's normal embedded-source layout.
+native="$context_dir/transport/native"
+mkdir -p "$native"
+cp "$transport_source"/native/{CMakeLists.txt,*.cpp,*.hpp} "$native/"
+for name in transport hand arm; do
+    key="${name}_cpp"
+    source_dir=${!key}
+    mkdir -p "$native/$name-cpp"
+    cp -r "$source_dir"/{CMakeLists.txt,LICENSE,src,include} "$native/$name-cpp/"
+    if [[ $name != arm ]]; then
+        cp -r "$source_dir"/{cmake,NOTICE} "$native/$name-cpp/"
+    fi
+done
+cp -r "$transport_cpp/compat" "$native/transport-cpp/"
 # Ignore local Python build metadata and bytecode even inside allowed directories.
 find "$context_dir" -type d \( -name __pycache__ -o -name '*.egg-info' -o -name results \) \
     -prune -exec rm -rf {} +
@@ -43,7 +60,7 @@ if [[ ${ARM_DOCKER_NO_CACHE:-0} == 1 ]]; then
     build_flags+=(--no-cache)
 fi
 {
-    for source_dir in "$ros2_source" "$sdk_source" "$transport_source"; do
+    for source_dir in "$ros2_source" "$sdk_source" "$transport_source" "$transport_cpp" "$hand_cpp" "$arm_cpp"; do
         git -C "$source_dir" log -1 --format='%H %s'
         git -C "$source_dir" status --short
     done

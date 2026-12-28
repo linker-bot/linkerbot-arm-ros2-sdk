@@ -40,7 +40,15 @@ SDK 构造机械臂时需要 Pinocchio，即使只做关节控制也不能省略
 
 ## 4. 安装配套 SDK
 
-当前开发分支要求同一批构建的 **linkerbot-arm==2.1.0** 和 **linkerbot-transport[can]==2.1.0**。请选择以下一种安装方式。请从项目构建产物取得配套包，不能假定公共包索引已有这批构建。
+从 PyPI、本地 wheel、固定源码中选择一种安装方式。推荐在已激活的虚拟环境中从 PyPI 安装：
+
+```bash
+python -m pip install --upgrade -c "$ARM_CONSTRAINTS" 'linkerbot-transport[can]==2.1.0' 'linkerbot-arm==2.1.0'
+python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
+python -m pip check
+```
+
+同一环境还运行 Hand ROS 2 或 Web 时，在 pip 安装命令中追加 `'linkerbot-hand==2.1.0'`，两套驱动共用一份完整 Transport wheel。
 
 <a id="sdk-2-wheels"></a>
 

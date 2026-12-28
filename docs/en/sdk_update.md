@@ -4,7 +4,8 @@ Stop the arm node and other controllers before updating. Preserve uncommitted lo
 
 ## Update ROS2 and Dependencies
 
-Set `ARM_SDK_WHEEL` and `TRANSPORT_WHEEL` to the current 2.1.0 development builds as shown in [installing local wheels](INSTALLATION.md#sdk-2-wheels).
+The example uses PyPI. To install [local wheels](INSTALLATION.md#sdk-2-wheels) instead, replace the SDK install command with
+`python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" "$ARM_SDK_WHEEL" "$TRANSPORT_WHEEL"` after setting both wheel paths.
 
 ```bash
 ARM_ROS_SOURCE="$HOME/linkerbot_ws/src/linkerbot-arm-ros2"
@@ -15,8 +16,7 @@ ARM_ROS_DISTRO=humble  # Same as the installed environment
 source "/opt/ros/${ARM_ROS_DISTRO}/setup.bash"
 source "$HOME/.venvs/linkerbot-arm-${ROS_DISTRO}/bin/activate"
 ARM_CONSTRAINTS=$(python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py" --print-constraints)
-python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" \
-  "$ARM_SDK_WHEEL" "$TRANSPORT_WHEEL"
+python -m pip install --upgrade -c "$ARM_CONSTRAINTS" 'linkerbot-transport[can]==2.1.0' 'linkerbot-arm==2.1.0'
 python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
 python -m pip check
 cd ~/linkerbot_ws

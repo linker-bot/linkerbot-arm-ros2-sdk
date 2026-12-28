@@ -12,7 +12,9 @@
 
 完整说明见[开发者使用手册](docs/environment_setup.md)，包含配置、生命周期服务、反馈时间戳、标定、故障排查及[Docker 验证](docs/testing.md)。
 
-ROS2 包和 Python 导入名保持 `linker_arm_ros2`。请安装 **2.1.0 开发版** Arm 与完整 Transport 的[配套本地 wheel](docs/INSTALLATION.md#sdk-2-wheels)，也可使用[固定源码](requirements/source-versions.txt)构建。[H75 Pro](docs/configuration.md#h75-pro) 须手动指定，自动发现按 H75 处理。启动只开启反馈轮询。使能和回零通过独立服务调用。
+ROS2 包和 Python 导入名保持 `linker_arm_ros2`。请[从 PyPI 安装](docs/INSTALLATION.md#paired-sdk) Arm 和 Transport 2.1.0，也可使用[本地 wheel](docs/INSTALLATION.md#sdk-2-wheels) 或[固定源码](docs/INSTALLATION.md#sdk-source)。
+
+[H75 Pro](docs/configuration.md#h75-pro) 须手动指定，自动发现按 H75 处理。启动只开启反馈轮询。使能和回零通过独立服务调用。
 
 ## P7 控制与反馈
 

@@ -29,7 +29,7 @@ launch 从安装空间的 `config/arm_config.yaml` 读取配置。修改源码�
 
 ## H75 Pro
 
-使用配套的 Arm 和 Transport SDK 2.1.0 开发包。单臂或双臂手动启动时在 YAML 指定 `arm_type: h75_pro`。H75 与 Pro 的协议相同，自动发现会按 `h75` 处理并覆盖 YAML；Pro 请勿开启自动发现。
+使用配套的 Arm 和 Transport SDK 2.1.0。单臂或双臂手动启动时在 YAML 指定 `arm_type: h75_pro`。H75 与 Pro 的协议相同，自动发现会按 `h75` 处理并覆盖 YAML；Pro 请勿开启自动发现。
 
 H75 和 Pro 的 ROS 节点都使用 [PP 速度管理](topics.md#speed-management)。Pro 需要包含 PP 使能、速度设置、清错和驱动标零功能的配套构建。七轴默认软件零偏均为 0，按驱动零位换算。此前基于现场两台设备的 J2 偏移不再自动应用，升级旧工作空间时须重新核对机械零位。
 

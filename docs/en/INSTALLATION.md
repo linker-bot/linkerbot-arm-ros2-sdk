@@ -40,7 +40,15 @@ The SDK requires Pinocchio when constructing an arm, including for joint-only co
 
 ## 4. Install the Paired SDK
 
-This branch requires matching development builds of **linkerbot-arm==2.1.0** and **linkerbot-transport[can]==2.1.0**. Choose one of the paths below. Obtain the paired artifacts from the project build; do not assume that public package indexes carry this build.
+Choose one method: PyPI, local wheels or pinned sources. For PyPI, run the following in the activated venv:
+
+```bash
+python -m pip install --upgrade -c "$ARM_CONSTRAINTS" 'linkerbot-transport[can]==2.1.0' 'linkerbot-arm==2.1.0'
+python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
+python -m pip check
+```
+
+If you also run Hand ROS 2 or its Web console, add `'linkerbot-hand==2.1.0'` to the pip command. Both drivers share one full Transport wheel.
 
 <a id="sdk-2-wheels"></a>
 

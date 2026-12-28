@@ -12,7 +12,9 @@ Control left and right LinkerBot A7, A7 Lite, P7, H75, and H75 Pro arms through 
 
 The [Developer User Manual](docs/en/environment_setup.md) covers configuration, lifecycle services, feedback timestamps, calibration, troubleshooting, and [Docker validation](docs/en/testing.md).
 
-The ROS2 package and Python import remain `linker_arm_ros2`. Install the paired **2.1.0 development builds** of Arm and full Transport from [local wheels](docs/en/INSTALLATION.md#sdk-2-wheels) or [pinned sources](requirements/source-versions.txt). Select [H75 Pro](docs/en/configuration.md#h75-pro) explicitly; discovery reports H75. Startup opens feedback polling without enabling or homing. Use the separate `enable` and `home` services.
+The ROS2 package and Python import remain `linker_arm_ros2`. Install Arm and Transport 2.1.0 [from PyPI](docs/en/INSTALLATION.md#paired-sdk), [local wheels](docs/en/INSTALLATION.md#sdk-2-wheels) or [pinned sources](docs/en/INSTALLATION.md#sdk-source).
+
+Select [H75 Pro](docs/en/configuration.md#h75-pro) explicitly; discovery reports H75. Startup opens feedback polling without enabling or homing. Use the separate `enable` and `home` services.
 
 ## P7 Control and Feedback
 

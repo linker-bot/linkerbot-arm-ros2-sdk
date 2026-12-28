@@ -4,7 +4,8 @@
 
 ## 更新 ROS2 与依赖
 
-按[配套 wheel 安装说明](INSTALLATION.md#sdk-2-wheels)设置 `ARM_SDK_WHEEL` 与 `TRANSPORT_WHEEL`，两个文件均使用当前 2.1.0 开发构建。
+示例从 PyPI 更新。使用[本地 wheel](INSTALLATION.md#sdk-2-wheels) 时，先设置两个文件路径，再将 SDK 安装命令替换为
+`python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" "$ARM_SDK_WHEEL" "$TRANSPORT_WHEEL"`。
 
 ```bash
 ARM_ROS_SOURCE="$HOME/linkerbot_ws/src/linkerbot-arm-ros2"
@@ -15,8 +16,7 @@ ARM_ROS_DISTRO=humble  # 与已安装环境相同
 source "/opt/ros/${ARM_ROS_DISTRO}/setup.bash"
 source "$HOME/.venvs/linkerbot-arm-${ROS_DISTRO}/bin/activate"
 ARM_CONSTRAINTS=$(python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py" --print-constraints)
-python -m pip install --force-reinstall -c "$ARM_CONSTRAINTS" \
-  "$ARM_SDK_WHEEL" "$TRANSPORT_WHEEL"
+python -m pip install --upgrade -c "$ARM_CONSTRAINTS" 'linkerbot-transport[can]==2.1.0' 'linkerbot-arm==2.1.0'
 python "$ARM_ROS_SOURCE/scripts/check_ros_environment.py"
 python -m pip check
 cd ~/linkerbot_ws

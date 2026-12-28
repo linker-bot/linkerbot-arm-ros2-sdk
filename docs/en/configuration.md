@@ -29,7 +29,7 @@ Run `ros2 param set /left_arm_node joint_state_hz 300.0` to change the SDK polli
 
 ## H75 Pro
 
-Use matching Arm and Transport SDK 2.1.0 development packages. Set `arm_type: h75_pro` in the YAML for manual single- or dual-arm launch. H75 and Pro share the same protocol. Discovery reports `h75` and overrides YAML; do not enable discovery for Pro.
+Use Arm and Transport SDK 2.1.0 together. Set `arm_type: h75_pro` in the YAML for manual single- or dual-arm launch. H75 and Pro share the same protocol. Discovery reports `h75` and overrides YAML; do not enable discovery for Pro.
 
 Both H75 models use [PP speed management](topics.md#speed-management) in ROS. Pro requires a matching build with PP enable, drive profile, fault reset and drive zero calibration support. All seven software offsets default to zero. The former fixture-specific J2 offset is no longer applied: check the mechanical reference when upgrading existing workspaces.
 

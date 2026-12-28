@@ -31,6 +31,64 @@ def select_profile(distro, os_id, os_version, python_version):
     return Path(__file__).resolve().parents[1] / "constraints" / f"ros-{distro}.txt"
 
 
+def check_native_arm_transport(arm_version, transport_version=None):
+    """Check both version and native features of the current development pair."""
+    if transport_version is None:
+        transport_version = version("linkerbot-transport")
+    if (arm_version, transport_version) != ("2.1.0", "2.1.0"):
+        raise ValueError(
+            "Install paired linkerbot-arm and linkerbot-transport 2.1.0; "
+            f"found {arm_version} and {transport_version}"
+        )
+    message = (
+        "SDK 2.1.0 requires the matching full Transport wheel with Arm C++ bindings"
+    )
+    try:
+        native = importlib.import_module("linkerbot_transport._native")
+    except ImportError as error:
+        raise ValueError(f"{message}: {error}") from error
+    missing = [
+        name
+        for name in ("ArmState", "ArmCycle", "ArmKinematics", "ArmPath")
+        if not callable(getattr(native, name, None))
+    ]
+    if missing:
+        raise ValueError(f"{message}; missing {', '.join(missing)}")
+    models = getattr(getattr(native, "arm_protocol", None), "models", None)
+    if (
+        getattr(native, "arm_pro_control_revision", 0) < 2
+        or not callable(models)
+        or "h75_pro" not in models()
+        or not all(
+            callable(getattr(getattr(native, "ArmDevice", None), name, None))
+            for name in ("enable_pp", "reset_error", "set_profile", "calibrate_zero")
+        )
+    ):
+        raise ValueError(
+            f"{message}; H75 Pro PP, profile, reset and calibration required"
+        )
+    try:
+        protocol = importlib.import_module("linkerbot_arm._transport.protocol")
+        protocol.require_lite_codec()
+        # Keep the CAN ID fixed: the explicit joint index, not the ID,
+        # must choose each range. Full-scale fields encode identically.
+        wire = native.arm_protocol
+        payloads = {
+            wire.mit_axis(61, axis, [upper for _, upper in limits])[1]
+            for axis, limits in enumerate(wire.mit_axis_limits)
+        }
+        if (
+            len(wire.mit_axis_limits) != 7
+            or len(payloads) != 1
+            or len(next(iter(payloads))) != 8
+        ):
+            raise ValueError("inconsistent seven-axis codec")
+    except Exception as error:
+        raise ValueError(
+            f"{message}; A7 Lite per-axis MIT required: {error}"
+        ) from error
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -73,6 +131,7 @@ def main():
         for name in ("numpy", "scipy", "pinocchio", "eigenpy"):
             module = importlib.import_module(name)
             print(f"{name}: {module.__version__} ({module.__file__})")
+        check_native_arm_transport(version("linkerbot-arm"))
         for distribution, name in (
             ("linkerbot-arm", "linkerbot_arm"),
             ("linkerbot-transport", "linkerbot_transport"),
@@ -80,10 +139,11 @@ def main():
             module = importlib.import_module(name)
             print(f"{distribution}: {version(distribution)} ({module.__file__})")
 
-        from linkerbot_arm import A7, P7, A7lite
+        import linkerbot_arm as sdk
         from linkerbot_arm.arm.kinetix import ArmKinetix
 
-        for cls in (A7, A7lite, P7):
+        models = ["a7", "a7_lite", "p7", "h75", "h75_pro"]
+        for cls in (sdk.A7, sdk.A7lite, sdk.P7, sdk.H75):
             for capability in (
                 "home_cancellable",
                 "get_snapshot",
@@ -94,7 +154,26 @@ def main():
                     raise ValueError(
                         f"{cls.__name__} lacks {capability}; install the paired SDK"
                     )
-        for model in ("a7", "a7_lite", "p7"):
+        if not hasattr(sdk, "H75Pro"):
+            raise ValueError("Install the current SDK 2.1.0 with H75 Pro support")
+        for capability in (
+            "move_j",
+            "wait_motion_done",
+            "start_polling",
+            "get_enable_state",
+            "get_snapshot",
+            "wait_for_snapshot",
+            "set_angles",
+            "emergency_stop",
+            "resume",
+            "reset_error",
+            "set_velocities",
+            "calibrate_zero",
+            "set_motion_queue_policy",
+        ):
+            if not callable(getattr(sdk.H75Pro, capability, None)):
+                raise ValueError(f"H75Pro lacks {capability}; install the paired SDK")
+        for model in models:
             for side in ("left", "right"):
                 pose = ArmKinetix.from_builtin(model, side).forward_kinematics(
                     [0.0] * 7
@@ -103,7 +182,7 @@ def main():
                     raise ValueError(f"Non-finite FK for {model}/{side}")
                 print(f"FK {model}/{side}: {pose.to_list()}")
         print(
-            "ROS imports, paired SDK capabilities and all six arm models passed (no CAN opened)"
+            f"ROS imports, paired SDK capabilities and {2 * len(models)} URDFs passed (no CAN opened)"
         )
         return 0
     except (ValueError, ImportError) as error:

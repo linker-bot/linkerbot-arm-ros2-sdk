@@ -9,7 +9,9 @@ set -u
 mkdir -p /tmp/arm-ws/src /results
 cp -r /opt/src/ros2 /tmp/arm-ws/src/linkerbot-arm-ros2
 ros2_source=/tmp/arm-ws/src/linkerbot-arm-ros2
-python "$ros2_source/scripts/check_ros_environment.py"
+read -r arm_version transport_version < /opt/source-wheels/versions.txt
+python "$ros2_source/scripts/check_ros_environment.py" \
+    --expected-sdk-versions "$arm_version" "$transport_version"
 python -m pip check
 
 cd /tmp/arm-ws

@@ -30,7 +30,7 @@ for item in setup.py setup.cfg package.xml LICENSE resource linker_arm_ros2 laun
     cp -r "$ros2_source/$item" "$context_dir/ros2/"
 done
 mkdir -p "$context_dir/ros2/docker"
-cp "$ros2_source/docker/run_tests.sh" "$context_dir/ros2/docker/"
+cp "$ros2_source"/docker/{run_tests.sh,pin_sources.py} "$context_dir/ros2/docker/"
 for item in pyproject.toml README.md LICENSE src tests tools; do
     cp -r "$sdk_source/$item" "$context_dir/sdk/"
 done

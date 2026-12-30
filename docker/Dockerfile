@@ -24,18 +24,18 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY transport /opt/src/transport
 COPY sdk /opt/src/sdk
 RUN --mount=type=cache,target=/root/.cache/pip \
-    /opt/arm-venv/bin/python -m pip install \
-    -c /opt/arm-constraints/ros-${ROS_DISTRO}.txt \
-    -r /opt/arm-ci-test.txt \
-    '/opt/src/transport[can]' '/opt/src/sdk[test]'
+    /opt/arm-venv/bin/python -m pip wheel --no-deps -w /opt/source-wheels \
+       /opt/src/transport /opt/src/sdk
 
 COPY ros2 /opt/src/ros2
 RUN --mount=type=cache,target=/root/.cache/pip \
     source /opt/ros/${ROS_DISTRO}/setup.bash \
+    && /opt/arm-venv/bin/python /opt/src/ros2/docker/pin_sources.py \
     && /opt/arm-venv/bin/python /opt/src/ros2/scripts/check_ros_environment.py --print-constraints \
     && /opt/arm-venv/bin/python -m pip install --no-build-isolation \
-       -c /opt/arm-constraints/ros-${ROS_DISTRO}.txt \
+       -c /opt/src/ros2/constraints/ros-${ROS_DISTRO}.txt \
        -r /opt/arm-ci-test.txt \
+       -r /opt/source-wheels/requirements.txt \
        '/opt/src/ros2[test]' \
     && /opt/arm-venv/bin/python -m pip check
 

@@ -17,4 +17,8 @@ default branch. A shared ref must exist in every selected dependency that
 has no override. Use the individual inputs when testing unrelated commits.
 
 The published installation manifest in `requirements/source-versions.txt`
-remains pinned independently from these daily CI inputs.
+remains pinned independently from these daily CI inputs. Docker builds the
+Arm and Transport wheels from the selected sources, then pins the image's
+copy of the ROS package and constraints to those wheel versions. Tests check
+both installed versions and the required native features. Normal installations
+and the default environment check retain the published version pair.

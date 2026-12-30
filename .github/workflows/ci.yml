@@ -11,7 +11,27 @@ on:
         type: string
         default: linker-bot
       dependency_ref:
-        description: Dependency branch, tag or commit (empty uses normal defaults)
+        description: Dependency branch, tag or commit (empty uses each repository's default branch)
+        type: string
+        default: ""
+      transport_ref:
+        description: linkerbot-transport branch, tag or commit (overrides dependency_ref)
+        type: string
+        default: ""
+      arm_ref:
+        description: linkerbot-arm-python-sdk branch, tag or commit (overrides dependency_ref)
+        type: string
+        default: ""
+      transport_cpp_ref:
+        description: linkerbot-transport-cpp branch, tag or commit (overrides dependency_ref)
+        type: string
+        default: ""
+      hand_cpp_ref:
+        description: linkerbot-hand-cpp-sdk branch, tag or commit (overrides dependency_ref)
+        type: string
+        default: ""
+      arm_cpp_ref:
+        description: linkerbot-arm-cpp-sdk branch, tag or commit (overrides dependency_ref)
         type: string
         default: ""
   schedule:
@@ -34,6 +54,76 @@ env:
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
+  dependencies:
+    name: Resolve SDK revisions for this run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      refs: ${{ steps.refs.outputs.refs }}
+    steps:
+      - name: Resolve each SDK once before starting the matrix
+        id: refs
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          INTERNAL_PR_BRANCH: ${{ github.event_name == 'pull_request' && github.repository == 'linker-bot/linkerbot-arm-ros2-sdk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
+          TRANSPORT_REF: ${{ inputs.transport_ref || inputs.dependency_ref }}
+          ARM_REF: ${{ inputs.arm_ref || inputs.dependency_ref }}
+          TRANSPORT_CPP_REF: ${{ inputs.transport_cpp_ref || inputs.dependency_ref }}
+          HAND_CPP_REF: ${{ inputs.hand_cpp_ref || inputs.dependency_ref }}
+          ARM_CPP_REF: ${{ inputs.arm_cpp_ref || inputs.dependency_ref }}
+        run: |
+          python3 - <<'PYREFS'
+          import json
+          import os
+          import re
+          import subprocess
+
+          owner = os.environ["CI_DEPENDENCY_OWNER"]
+          branch = os.environ["INTERNAL_PR_BRANCH"]
+          if not re.fullmatch(r"[A-Za-z0-9_-]+", owner):
+              raise SystemExit("Invalid dependency owner")
+
+          def resolve(repo, ref):
+              if re.fullmatch(r"[0-9a-fA-F]{40}", ref):
+                  return ref.lower()
+              if not ref or ref == "HEAD":
+                  names = ["HEAD"]
+                  # Ask for both tips in one request. Only a missing branch
+                  # permits HEAD fallback; a failed Git request must stop CI.
+                  if not ref and branch.startswith("release/"):
+                      names.insert(0, f"refs/heads/{branch}")
+              elif ref.startswith("refs/"):
+                  names = [ref]
+              else:
+                  names = [f"refs/heads/{ref}", f"refs/tags/{ref}"]
+              url = f"{os.environ['GITHUB_SERVER_URL']}/{owner}/{repo}.git"
+              peeled = [name + "^{}" for name in names if name.startswith("refs/tags/")]
+              result = subprocess.check_output(
+                  ["git", "ls-remote", "--exit-code", url, *names, *peeled], text=True
+              )
+              tips = {name: sha for sha, name in (row.split() for row in result.splitlines())}
+              for name in names:
+                  if name in tips:
+                      return tips.get(name + "^{}", tips[name])
+              raise SystemExit(f"No exact ref found for {repo}")
+
+          refs = {}
+          for key, repo in (
+              ("transport", "linkerbot-transport"),
+              ("arm", "linkerbot-arm-python-sdk"),
+              ("transport_cpp", "linkerbot-transport-cpp"),
+              ("hand_cpp", "linkerbot-hand-cpp-sdk"),
+              ("arm_cpp", "linkerbot-arm-cpp-sdk"),
+          ):
+              sha = resolve(repo, os.environ[key.upper() + "_REF"])
+              if not re.fullmatch(r"[0-9a-f]{40}", sha):
+                  raise SystemExit(f"Expected a full commit SHA for {repo}")
+              print(f"{repo}: {sha}")
+              refs[key] = sha
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write("refs=" + json.dumps(refs) + "\n")
+          PYREFS
+
   lint:
     name: Lint
     runs-on: ubuntu-24.04
@@ -60,6 +150,7 @@ jobs:
           actionlint
 
   ros:
+    needs: dependencies
     name: ROS (${{ matrix.ros }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -71,34 +162,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Read the public SDK pins
-        id: sdk
-        run: |
-          for name in arm transport; do
-            revision=$(sed -n "s/^linkerbot-$name.*@//p" requirements/source-versions.txt)
-            [[ $revision =~ ^[0-9a-f]{40}$ ]]
-            echo "$name=$revision" >> "$GITHUB_OUTPUT"
-          done
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: ${{ env.CI_DEPENDENCY_OWNER }}/linkerbot-transport
           path: .ci/transport
-          ref: ${{ inputs.dependency_ref || steps.sdk.outputs.transport }}
+          ref: ${{ fromJSON(needs.dependencies.outputs.refs).transport }}
       - uses: ./.ci/transport/.github/actions/native-sources
-      - name: Check native revisions against the installation manifest
-        if: ${{ !inputs.dependency_ref }}
-        run: |
-          for name in arm hand transport; do
-            revision=$(sed -n "s/^# LINKERBOT_${name^^}_CPP=.*@//p" requirements/source-versions.txt)
-            test "$(git -C ".ci/native/$name" rev-parse HEAD)" = "$revision"
-          done
+        with:
+          dependency-owner: ${{ env.CI_DEPENDENCY_OWNER }}
+          transport-cpp-ref: ${{ fromJSON(needs.dependencies.outputs.refs).transport_cpp }}
+          hand-cpp-ref: ${{ fromJSON(needs.dependencies.outputs.refs).hand_cpp }}
+          arm-cpp-ref: ${{ fromJSON(needs.dependencies.outputs.refs).arm_cpp }}
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: ${{ env.CI_DEPENDENCY_OWNER }}/linkerbot-arm-python-sdk
           path: .ci/arm
-          ref: ${{ inputs.dependency_ref || steps.sdk.outputs.arm }}
+          ref: ${{ fromJSON(needs.dependencies.outputs.refs).arm }}
       - name: Build and test the ROS environment with the selected SDK
         run: bash docker/verify.sh "${{ matrix.ros }}" "$PWD/.ci/arm" "$PWD/.ci/transport" "$PWD/reports/${{ matrix.ros }}"
       - uses: actions/upload-artifact@v7

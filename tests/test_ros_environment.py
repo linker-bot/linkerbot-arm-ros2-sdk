@@ -50,6 +50,19 @@ def test_version_mismatch_is_rejected_before_importing_native(arm, transport):
         environment.check_native_arm_transport(arm, transport)
 
 
+def test_source_check_requires_the_exact_wheels_and_native_features(monkeypatch):
+    pair = ("2.1.0", "2.1.1")
+    with pytest.raises(ValueError, match="Install paired"):
+        environment.check_native_arm_transport(*pair)
+    with pytest.raises(ValueError, match="Install paired"):
+        environment.check_native_arm_transport("2.1.0", "2.1.0", expected=pair)
+    monkeypatch.setattr(
+        environment.importlib, "import_module", lambda _: SimpleNamespace()
+    )
+    with pytest.raises(ValueError, match="ArmCycle"):
+        environment.check_native_arm_transport(*pair, expected=pair)
+
+
 def test_sdk_2_rejects_transport_only_wheel(monkeypatch):
     def import_transport(name):
         assert name == "linkerbot_transport._native"

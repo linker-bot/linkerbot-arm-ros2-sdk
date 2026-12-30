@@ -13,6 +13,7 @@ PROFILES = {
     "humble": ("22.04", (3, 10)),
     "jazzy": ("24.04", (3, 12)),
 }
+RELEASE_PAIR = ("2.1.0", "2.1.0")
 
 
 def select_profile(distro, os_id, os_version, python_version):
@@ -31,18 +32,18 @@ def select_profile(distro, os_id, os_version, python_version):
     return Path(__file__).resolve().parents[1] / "constraints" / f"ros-{distro}.txt"
 
 
-def check_native_arm_transport(arm_version, transport_version=None):
+def check_native_arm_transport(
+    arm_version, transport_version=None, *, expected=RELEASE_PAIR
+):
     """Check both version and native features of the current development pair."""
     if transport_version is None:
         transport_version = version("linkerbot-transport")
-    if (arm_version, transport_version) != ("2.1.0", "2.1.0"):
+    if (arm_version, transport_version) != tuple(expected):
         raise ValueError(
-            "Install paired linkerbot-arm and linkerbot-transport 2.1.0; "
+            f"Install paired linkerbot-arm {expected[0]} and linkerbot-transport {expected[1]}; "
             f"found {arm_version} and {transport_version}"
         )
-    message = (
-        "SDK 2.1.0 requires the matching full Transport wheel with Arm C++ bindings"
-    )
+    message = f"SDK {arm_version} requires the matching full Transport wheel with Arm C++ bindings"
     try:
         native = importlib.import_module("linkerbot_transport._native")
     except ImportError as error:
@@ -92,6 +93,13 @@ def check_native_arm_transport(arm_version, transport_version=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--expected-sdk-versions",
+        nargs=2,
+        metavar=("ARM", "TRANSPORT"),
+        default=RELEASE_PAIR,
+        help="validate Docker source builds against their exact wheel versions",
+    )
+    parser.add_argument(
         "--print-constraints",
         action="store_true",
         help="validate OS, ROS and venv, then print the matching pip constraints path",
@@ -131,7 +139,9 @@ def main():
         for name in ("numpy", "scipy", "pinocchio", "eigenpy"):
             module = importlib.import_module(name)
             print(f"{name}: {module.__version__} ({module.__file__})")
-        check_native_arm_transport(version("linkerbot-arm"))
+        check_native_arm_transport(
+            version("linkerbot-arm"), expected=args.expected_sdk_versions
+        )
         for distribution, name in (
             ("linkerbot-arm", "linkerbot_arm"),
             ("linkerbot-transport", "linkerbot_transport"),
